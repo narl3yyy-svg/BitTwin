@@ -93,6 +93,42 @@ class SyncWorker(_Base):
                     fs.close()
 
 
+class TaskWorker(_Base):
+    """Opens both sides and runs fn(lfs, rfs, worker) in the background.
+    fn may use worker.cancelled, worker.status.emit and worker.progress.emit."""
+    progress = pyqtSignal(object)
+    done = pyqtSignal(object)
+
+    def __init__(self, left, right, fn, parent=None):
+        super().__init__(parent)
+        self.left, self.right, self.fn = left, right, fn
+        self._hashed = 0
+
+    def hash_progress(self, rel: str, n: int) -> None:
+        self._hashed += n
+        if self._hashed % (16 << 20) < n:
+            from .util import human_size
+            self.status.emit(f"Reading contents… {human_size(self._hashed)}  ·  {rel}")
+
+    def run(self):
+        lfs = rfs = None
+        try:
+            self.status.emit("Connecting…")
+            lfs = self.left.open() if self.left is not None else None
+            rfs = self.right.open() if self.right is not None else None
+            self.done.emit(self.fn(lfs, rfs, self))
+        except Cancelled:
+            self.failed.emit(Cancelled())
+        except Exception as exc:  # noqa: BLE001
+            if os.environ.get("BITTWIN_DEBUG"):
+                traceback.print_exc()
+            self.failed.emit(exc)
+        finally:
+            for fs in (lfs, rfs):
+                if fs is not None:
+                    fs.close()
+
+
 class ConnectWorker(_Base):
     """Opens an SFTP connection (used by the connection dialog)."""
     done = pyqtSignal(object)  # SFTPFS

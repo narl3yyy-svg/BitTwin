@@ -13,19 +13,20 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QFra
                              QVBoxLayout, QWidget)
 
 from .. import __version__
+from ..core import session
 from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey
 from ..core.location import Location
 from ..core.log import logs_dir
 from ..core.model import (Action, Cancelled, CompareMethod, Direction, Options, PlanItem,
                           SyncMode)
 from . import theme
-from .dialogs import (ConfirmDialog, ResultDialog, SettingsDialog, SFTPDialog, ask_trust_host,
-                      plan_stats)
+from .dialogs import (ConfirmDialog, ResultDialog, ScrubDialog, SettingsDialog, SFTPDialog,
+                      ask_trust_host, plan_stats)
 from .location_panel import LocationPanel
 from .plan_model import (ATTENTION, C_ACTION, C_LNAME, C_LSIZE, C_LTIME, C_RNAME, C_RSIZE,
                          C_RTIME, PlanFilter, PlanModel)
 from .util import app_icon, human_duration, human_size, icon, message, plain_label
-from .workers import CompareWorker, SyncWorker
+from .workers import CompareWorker, SyncWorker, TaskWorker
 
 MODE_NAMES = {SyncMode.MIRROR: "Mirror", SyncMode.UPDATE: "Update", SyncMode.TWO_WAY: "Two-way"}
 
@@ -193,6 +194,11 @@ class MainWindow(QMainWindow):
         self.verify_btn.setToolTip("Read every file on both sides and compare SHA-256 hashes.\n"
                                    "Slow, but proves the two sides are identical.")
         self.verify_btn.clicked.connect(lambda: self.compare(content=True))
+        self.scrub_btn = QPushButton(icon("tools-check-spelling", "edit-find", "search"), "Scrub")
+        self.scrub_btn.setToolTip("Look for silent corruption (bit rot): re-read every file that "
+                                  "hasn't changed since\nBitTwin last verified it and compare it "
+                                  "with the SHA-256 stored in the sync history.")
+        self.scrub_btn.clicked.connect(self.start_scrub)
         self.mode_hint = QLabel()
         self.mode_hint.setObjectName("ModeHint")
         self.mode_hint.setWordWrap(True)
@@ -203,6 +209,7 @@ class MainWindow(QMainWindow):
         self.sync_btn.clicked.connect(self.start_sync)
         lay.addWidget(self.compare_btn)
         lay.addWidget(self.verify_btn)
+        lay.addWidget(self.scrub_btn)
         lay.addSpacing(6)
         lay.addWidget(self.mode_hint, 1)
         lay.addWidget(self.sync_btn)
@@ -447,6 +454,7 @@ class MainWindow(QMainWindow):
         work = any(it.action not in (Action.NONE, Action.SKIP) for it in self.items)
         self.compare_btn.setEnabled(both and not busy)
         self.verify_btn.setEnabled(both and not busy)
+        self.scrub_btn.setEnabled(both and not busy)
         self.sync_btn.setEnabled(work and not busy)
         self.swap_btn.setEnabled(not busy)
         for b in list(self.mode_btns.values()):
@@ -670,6 +678,57 @@ class MainWindow(QMainWindow):
         # Re-compare so the list reflects reality and proves the result.
         self._recheck_after_sync = True
         QTimer.singleShot(0, lambda: self.compare(False))
+
+    # =============================================================== scrub
+    def _run_task(self, fn, done, determinate: bool = False) -> None:
+        w = TaskWorker(self.left_panel.location, self.right_panel.location, fn, self)
+        w.status.connect(self._set_status)
+        w.progress.connect(self._sync_progress)
+        w.done.connect(done)
+        w.failed.connect(self._worker_failed)
+        w.finished.connect(self._worker_finished)
+        self.worker = w
+        if determinate:
+            self.progress.setRange(0, 1000)
+            self.progress.setValue(0)
+        else:
+            self.progress.setRange(0, 0)
+        self.progress.show()
+        self._update_state()
+        w.start()
+
+    def _opts_copy(self) -> Options:
+        return Options(**{**self.opts.__dict__, "excludes": list(self.opts.excludes)})
+
+    def start_scrub(self) -> None:
+        if self.worker is not None:
+            return
+        err = self._check_pair()
+        if err:
+            message(self, "warning", "Cannot scrub", err)
+            return
+        opts = self._opts_copy()
+        self._run_task(lambda l, r, w: session.scrub(l, r, opts, w.cancelled, w.status.emit,
+                                                     w.hash_progress),
+                       self._scrub_done)
+
+    def _scrub_done(self, report) -> None:
+        bad = len(report.corrupted)
+        self._set_status(f"Scrub: {report.ok:,} OK, {bad:,} corrupted, "
+                         f"{report.unknown:,} without a stored hash")
+        dlg = ScrubDialog(report, self.left_panel.location.label,
+                          self.right_panel.location.label, self)
+        dlg.exec()
+        if dlg.repair:
+            self._pending_repair = report
+            QTimer.singleShot(0, self._start_repair)
+
+    def _start_repair(self) -> None:
+        report = self._pending_repair
+        opts = self._opts_copy()
+        self._run_task(lambda l, r, w: session.repair(l, r, opts, report, w.cancelled,
+                                                      w.progress.emit)[1],
+                       self._sync_done, determinate=True)
 
     # ======================================================== context menu
     def _selected_items(self) -> list[PlanItem]:

@@ -61,6 +61,7 @@ telemetry. It only does something when you press a button.
 | **SFTP support** | Sync with a remote server or cloud drive over SSH using your **private key file + passphrase** (or a password) |
 | **Preview before sync** | Compare first and see every planned copy, removal and conflict. Right-click any row to change what happens |
 | **Bit-for-bit verify** | The **Verify bit for bit** button hashes both sides and proves they're identical |
+| **Scrub (bit-rot check)** | Re-reads files that haven't changed since they were verified and compares them with the stored SHA-256; repairs a corrupted copy from the good side |
 | **Safety archive** | Replaced and removed files are kept in `.bittwin-archive/<date>/`, not deleted |
 | **Conflict detection** | Two-way mode remembers the last sync and flags files changed on *both* sides |
 | **Logs** | Every run writes a log with each copied file's verified SHA-256 |
@@ -155,6 +156,18 @@ file missing on one side that is *unchanged* on the other was deleted on purpose
 removed from the other side too. On the very first two-way sync there's no history, so
 BitTwin **never deletes anything**; it only adds what's missing on each side.
 
+**Scrub: finding silent corruption.** After every sync (in every mode) and every
+*Verify bit for bit*, BitTwin remembers the verified SHA-256 of each file pair that is in
+sync. **Scrub** re-reads every file whose size and date are still exactly as recorded
+(straight from the drive, bypassing the cache) and compares it with that hash. If the
+content changed although size and date didn't, nothing legitimate changed it: the drive
+corrupted it. Scrub reports each file as OK, **corrupted on the left/right**, or
+*unknown* (no hash stored yet, e.g. history from BitTwin 1.2), and offers to **repair** a
+corrupted copy from the side that still matches, with the normal verified copy. The
+corrupted file is kept in the archive. Scrub never runs on its own; press the button
+when you want it (e.g. every few months for an archive drive). Over SFTP it reads files
+back through the server, with the cache caveat described in the SFTP section.
+
 **Conflicts.** If a file was changed on *both* sides since the last sync, it's marked
 **⚠ Conflict**. By default the newer file wins and the older one goes to the archive.
 You can change that per file (right-click) or turn it off in Settings so conflicts are
@@ -224,7 +237,7 @@ Open them from the **☰** menu at the top right.
 |---|---|
 | Settings & saved connections | `~/.config/BitTwin/` |
 | Run logs (with SHA-256 of every copied file) | `~/.local/state/BitTwin/logs/` (also available from **☰ → Open logs folder**) |
-| Two-way sync history | `~/.local/state/BitTwin/pairs/` |
+| Sync history (with verified SHA-256 per file, used by two-way and Scrub) | `~/.local/state/BitTwin/pairs/` |
 | Archived files | `.bittwin-archive/<date_time>/` inside the synced folder |
 
 Nothing is ever sent anywhere except to the SFTP servers you connect to yourself.

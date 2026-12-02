@@ -667,3 +667,91 @@ class ResultDialog(QDialog):
         ok.clicked.connect(self.accept)
         bb.addWidget(ok)
         lay.addLayout(bb)
+
+
+# ====================================================================== scrub
+class ScrubDialog(QDialog):
+    """Result of a Scrub. Accepting with .repair = True asks for a repair."""
+
+    def __init__(self, report, left_label: str, right_label: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Scrub results")
+        self.setMinimumWidth(600)
+        self.repair = False
+        c = theme.colors()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 22, 24, 18)
+        lay.setSpacing(12)
+        bad = report.corrupted
+        fixable = [it for it in bad if it.repairable]
+        if report.cancelled:
+            head, color = "Scrub cancelled", c["warn"]
+        elif bad:
+            head, color = f"{len(bad):,} corrupted file(s) found", c["danger"]
+        else:
+            head, color = "No corruption found", c["success"]
+        t = QLabel(head)
+        t.setStyleSheet(f"font-size: 15pt; font-weight: 700; color: {color};")
+        lay.addWidget(t)
+        sub = QLabel("Every file whose size and date are unchanged since BitTwin last verified it "
+                     "was read again from the drive and compared with its stored SHA-256.")
+        sub.setWordWrap(True)
+        sub.setObjectName("Muted")
+        lay.addWidget(sub)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        stats = [("OK", f"{report.ok:,}"),
+                 ("Corrupted left", f"{len(report.corrupt_left):,}"),
+                 ("Corrupted right", f"{len(report.corrupt_right):,}"),
+                 ("Unknown (no hash yet)", f"{report.unknown:,}"),
+                 ("Read", human_size(report.checked_bytes))]
+        for i, (k, v) in enumerate(stats):
+            box = QVBoxLayout()
+            val = QLabel(v)
+            val.setObjectName("StatValue")
+            lab = QLabel(k)
+            lab.setObjectName("StatLabel")
+            box.addWidget(val)
+            box.addWidget(lab)
+            grid.addLayout(box, 0, i)
+        lay.addLayout(grid)
+        if report.unknown:
+            hint = QLabel("Files without a stored hash get one the next time they are copied, or "
+                          "when you run Verify bit for bit.")
+            hint.setWordWrap(True)
+            hint.setObjectName("Muted")
+            lay.addWidget(hint)
+        lines = []
+        for it in bad:
+            where = " and ".join(s for s, st in (("left", it.left), ("right", it.right))
+                                 if st == "corrupt")
+            fix = {"ltr": " - can be restored from the left",
+                   "rtl": " - can be restored from the right"}.get(it.repairable,
+                                                                  " - no good copy left")
+            lines.append(f"{it.rel}: corrupted on {where}{fix}")
+        for it in report.errors:
+            lines.append(f"{it.rel}: could not be read ({it.error})")
+        if lines:
+            lst = QPlainTextEdit("\n".join(lines))  # plain text: names never become HTML
+            lst.setReadOnly(True)
+            lst.setFixedHeight(160)
+            lay.addWidget(lst)
+        bb = QHBoxLayout()
+        bb.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.reject)
+        bb.addWidget(close)
+        if fixable:
+            rep = QPushButton(icon("tools-wizard", "document-revert"),
+                              f"Repair {len(fixable):,} file(s)")
+            rep.setObjectName("Primary")
+            rep.setToolTip("Copy each corrupted file again from the side that still matches its "
+                           "stored hash, with the normal verified copy.\nThe corrupted file is "
+                           "kept in .bittwin-archive.")
+            rep.clicked.connect(self._repair)
+            bb.addWidget(rep)
+        lay.addLayout(bb)
+
+    def _repair(self):
+        self.repair = True
+        self.accept()

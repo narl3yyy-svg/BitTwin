@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Callable, Optional
 
 from .fscaps import name_problem, reserved_name
@@ -287,30 +288,58 @@ class Planner:
 
 
 # ------------------------------------------------------------------ baseline
-def baseline_from_plan(items: list[PlanItem], old: Baseline) -> Baseline:
-    """Snapshot of paths that are in sync after execution (used by two-way).
+def _same_state(rec: dict, l: Entry, r: Entry) -> bool:
+    """Both files exactly as recorded (so a stored hash still applies)."""
+    return (not rec.get("is_dir") and rec.get("size") == l.size == r.size
+            and abs(rec.get("lm", -1.0) - l.mtime) < 1e-6
+            and abs(rec.get("rm", -1.0) - r.mtime) < 1e-6)
+
+
+def baseline_from_plan(items: list[PlanItem], old: Baseline, now: Optional[float] = None,
+                       partial: bool = False) -> Baseline:
+    """Snapshot of paths that are in sync after execution, with the verified
+    SHA-256 and when it was verified wherever one is known.
 
     Anything that was not completed (skipped, failed, cancelled) keeps its
-    previous record so nothing is mistaken for a deletion next time."""
-    new: Baseline = {}
+    previous record so nothing is mistaken for a deletion next time. With
+    partial=True (a plan that covers only some paths, e.g. a repair) every
+    other record is kept as it was."""
+    now = time.time() if now is None else now
+    new: Baseline = dict(old) if partial else {}
     for it in items:
         l, r = it.left, it.right
         if it.action == Action.NONE:
             if l and r and it.status == Status.EQUAL:
-                new[it.rel] = _rec(l, r)
+                if l.is_dir:
+                    new[it.rel] = _rec(l, r)
+                elif l.digest and l.digest == r.digest:
+                    new[it.rel] = _rec(l, r, l.digest, now)   # just hashed both sides
+                else:
+                    prev = old.get(it.rel)
+                    if prev and prev.get("sha") and _same_state(prev, l, r):
+                        new[it.rel] = _rec(l, r, prev["sha"], prev.get("vt"))
+                    else:
+                        new[it.rel] = _rec(l, r)
         elif it.done and not it.error:
             if it.action in (Action.COPY_LTR, Action.COPY_RTL,
                              Action.MKDIR_LEFT, Action.MKDIR_RIGHT):
                 nl, nr = it.left_after or l, it.right_after or r
                 if nl and nr:
-                    new[it.rel] = _rec(nl, nr)
+                    new[it.rel] = _rec(nl, nr, it.digest or None, now if it.digest else None)
+            elif partial:
+                new.pop(it.rel, None)
             # completed deletions simply drop out of the baseline
         elif it.rel in old:
             new[it.rel] = old[it.rel]
     return new
 
 
-def _rec(l: Entry, r: Entry) -> dict:
+def _rec(l: Entry, r: Entry, sha: Optional[str] = None, vt: Optional[float] = None) -> dict:
     if l.is_dir:
         return {"is_dir": True}
-    return {"is_dir": False, "size": l.size, "lm": l.mtime, "rm": r.mtime}
+    rec = {"is_dir": False, "size": l.size, "lm": l.mtime, "rm": r.mtime}
+    if sha:
+        rec["sha"] = sha
+        if vt is not None:
+            rec["vt"] = vt
+    return rec

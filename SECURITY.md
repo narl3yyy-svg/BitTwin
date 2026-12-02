@@ -58,6 +58,8 @@ For example:
   only to the desktop's encrypted password store (KDE Wallet / GNOME Keyring via
   `python3-keyring`), never to BitTwin's own files. Plain-text keyring backends are refused.
   Settings, logs and sync history are readable by your account only (`0700`/`0600`).
+  The sync history lists file names with their SHA-256; a hash can confirm that you hold
+  a *known* file, so it is kept as private as the logs.
 - **Untrusted names are shown as plain text**, never rendered as HTML.
 - Every change is checked automatically by the test suite, **CodeQL**, **Bandit** and
   **ShellCheck** (see the Actions tab).

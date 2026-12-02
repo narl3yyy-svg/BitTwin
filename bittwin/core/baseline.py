@@ -1,5 +1,16 @@
-"""Remembers the last synced state of a folder pair (used by two-way sync to
-tell a deletion apart from a new file). Stored locally, never uploaded."""
+"""Remembers the last synced state of a folder pair. Stored locally, never
+uploaded.
+
+Two-way sync uses it to tell a deletion apart from a new file; Scrub uses the
+verified SHA-256 it keeps for every file pair known to be in sync.
+
+Format version 2 (version 1 files are read too; their records simply have
+no hash, i.e. "unknown"):
+
+  {"version": 2, "left": uri, "right": uri,
+   "entries": {rel: {"is_dir": false, "size": n, "lm": left mtime,
+                     "rm": right mtime, "sha": hex, "vt": verified at}}}
+"""
 
 from __future__ import annotations
 
@@ -8,6 +19,8 @@ import json
 import os
 
 from .log import private_dir, private_open, state_dir
+
+VERSION = 2
 
 
 def _path(a: str, b: str) -> str:
@@ -35,7 +48,7 @@ def save(left_uri: str, right_uri: str, entries: dict) -> None:
     path = _path(left_uri, right_uri)
     tmp = path + ".tmp"
     with private_open(tmp, "w") as f:
-        json.dump({"version": 1, "left": left_uri, "right": right_uri, "entries": entries}, f)
+        json.dump({"version": VERSION, "left": left_uri, "right": right_uri, "entries": entries}, f)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
