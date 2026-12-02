@@ -36,7 +36,7 @@ def rot(path):
 
 class HistoryHashTests(Base):
     def history(self):
-        return baseline.load(LocalFS(self.L).uri, LocalFS(self.R).uri)
+        return baseline.load_for(LocalFS(self.L), LocalFS(self.R))
 
     def test_every_mode_records_verified_hashes(self):
         for mode in (SyncMode.MIRROR, SyncMode.UPDATE, SyncMode.TWO_WAY):
@@ -76,11 +76,12 @@ class HistoryHashTests(Base):
         write(self.R, "old.txt", b"v1", 1_600_000_000)
         lfs, rfs = LocalFS(self.L), LocalFS(self.R)
         rec = {"is_dir": False, "size": 2, "lm": 1_600_000_000.0, "rm": 1_600_000_000.0}
-        path = baseline._path(lfs.uri, rfs.uri)
+        path = baseline._path(baseline.identity(lfs), baseline.identity(rfs))
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"version": 1, "left": lfs.uri, "right": rfs.uri,
+            json.dump({"version": 1, "left": baseline.identity(lfs),
+                       "right": baseline.identity(rfs),
                        "entries": {"old.txt": rec}}, f)
-        self.assertEqual(baseline.load(lfs.uri, rfs.uri), {"old.txt": rec})
+        self.assertEqual(baseline.load_for(lfs, rfs), {"old.txt": rec})
         report = session.scrub(lfs, rfs, Options())
         self.assertEqual([(i.rel, i.left, i.right) for i in report.items],
                          [("old.txt", scrub.UNKNOWN, scrub.UNKNOWN)])
@@ -153,7 +154,7 @@ class ScrubTests(Base):
     def test_repair_keeps_other_history(self):
         rot(os.path.join(self.R, "c.txt"))
         session.repair(self.lfs, self.rfs, Options(), self.scrub())
-        hist = baseline.load(self.lfs.uri, self.rfs.uri)
+        hist = baseline.load_for(self.lfs, self.rfs)
         self.assertEqual(sorted(k for k, v in hist.items() if v.get("sha")),
                          ["b.bin", "c.txt", "docs/a.txt"])
 

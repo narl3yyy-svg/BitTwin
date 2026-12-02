@@ -189,6 +189,10 @@ class SFTPFS:
     def uri(self) -> str:
         return f"sftp://{self.cfg.username}@{self.cfg.host}:{self.cfg.port}{self.root}"
 
+    @property
+    def identity(self) -> str:
+        return self.uri
+
     def _p(self, rel: str) -> str:
         validate_rel(rel)
         return posixpath.join(self.root, rel) if rel else self.root

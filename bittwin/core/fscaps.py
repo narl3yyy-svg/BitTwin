@@ -13,7 +13,7 @@ import os
 import re
 import struct
 import sys
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from .model import FSCaps
 
@@ -38,30 +38,47 @@ def _unescape(field: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
 
 
-def parse_mountinfo(text: str) -> list[tuple[str, str, str]]:
-    """[(mount point, fstype, super options)] from /proc/self/mountinfo."""
+class Mount(NamedTuple):
+    mnt: str        # mount point
+    fstype: str
+    opts: str       # super options
+    root: str = "/"     # folder of the filesystem mounted there (bind mounts)
+    dev: str = ""       # "major:minor"
+    source: str = ""    # e.g. /dev/sdb1
+
+
+def read_mountinfo() -> str:
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def parse_mountinfo(text: str) -> list[Mount]:
+    """Entries of /proc/self/mountinfo."""
     out = []
     for line in text.splitlines():
         parts = line.split(" ")
         try:
             sep = parts.index("-")
-            mnt = _unescape(parts[4])
-            fstype = parts[sep + 1]
-            opts = parts[sep + 3] if len(parts) > sep + 3 else ""
+            out.append(Mount(_unescape(parts[4]), parts[sep + 1],
+                             parts[sep + 3] if len(parts) > sep + 3 else "",
+                             _unescape(parts[3]), parts[2],
+                             _unescape(parts[sep + 2]) if len(parts) > sep + 2 else ""))
         except (ValueError, IndexError):
             continue
-        out.append((mnt, fstype, opts))
     return out
 
 
-def mount_for(path: str, mounts: list[tuple[str, str, str]]) -> Optional[tuple[str, str, str]]:
+def mount_for(path: str, mounts: list[Mount]) -> Optional[Mount]:
     """The mount entry a path lives on (longest matching mount point; the
     last one wins for stacked mounts)."""
     best = None
     for m in mounts:
-        mnt = m[0]
+        mnt = m.mnt
         if path == mnt or path.startswith(mnt.rstrip("/") + "/"):
-            if best is None or len(mnt) >= len(best[0]):
+            if best is None or len(mnt) >= len(best.mnt):
                 best = m
     return best
 
@@ -85,13 +102,9 @@ def _has_casefold_flag(path: str) -> bool:
 def local_caps(root: str, mountinfo: Optional[str] = None) -> FSCaps:
     real = os.path.realpath(root)
     if mountinfo is None:
-        try:
-            with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
-                mountinfo = f.read()
-        except OSError:
-            mountinfo = ""
+        mountinfo = read_mountinfo()
     m = mount_for(real, parse_mountinfo(mountinfo))
-    fstype = m[1] if m else ""
+    fstype = m.fstype if m else ""
     if fstype in WINDOWS_LIKE:
         return FSCaps(True, True, fstype)
     if _has_casefold_flag(real):  # ext4/f2fs folder with chattr +F

@@ -23,13 +23,13 @@ def compare(lfs, rfs, opts: Options, cancel: Optional[Callable[[], bool]] = None
     say("Scanning right side…")
     right = rfs.scan(opts.excludes, cancel, lambda d: say(f"Scanning right: {d or '/'}"))
     say("Comparing…")
-    base = baseline.load(lfs.uri, rfs.uri)
+    base = baseline.load_for(lfs, rfs)
     planner = Planner(opts, lfs, rfs, cancel, hash_progress)
     items = planner.build(left, right, base)
     if opts.compare == CompareMethod.CONTENT:
         # Both sides were just hashed: remember the hashes of identical files
         # (nothing else in the history changes).
-        baseline.save(lfs.uri, rfs.uri, baseline_from_plan(items, base))
+        baseline.save_for(lfs, rfs, baseline_from_plan(items, base))
     return items
 
 
@@ -48,8 +48,8 @@ def synchronize(lfs, rfs, opts: Options, items: list[PlanItem],
     try:
         ex = Executor(lfs, rfs, opts, log, cancel, progress)
         summary = ex.run(items)
-        old = baseline.load(lfs.uri, rfs.uri)
-        baseline.save(lfs.uri, rfs.uri, baseline_from_plan(items, old, partial=partial))
+        old = baseline.load_for(lfs, rfs)
+        baseline.save_for(lfs, rfs, baseline_from_plan(items, old, partial=partial))
         log.line("SUMMARY", f"copied={summary.copied} verified={summary.verified} "
                  f"bytes={summary.copied_bytes} deleted={summary.deleted} "
                  f"folders={summary.dirs_created} skipped={summary.skipped} "
@@ -71,7 +71,7 @@ def scrub(lfs, rfs, opts: Options, cancel: Optional[Callable[[], bool]] = None,
     say("Scanning right side…")
     right = rfs.scan(opts.excludes, cancel)
     say("Checking files against their stored hashes…")
-    return _scrub.scrub(lfs, rfs, left, right, baseline.load(lfs.uri, rfs.uri),
+    return _scrub.scrub(lfs, rfs, left, right, baseline.load_for(lfs, rfs),
                         cancel, hash_progress)
 
 

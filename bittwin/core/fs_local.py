@@ -93,6 +93,14 @@ class LocalFS:
     def uri(self) -> str:
         return "file://" + self.root
 
+    @property
+    def identity(self) -> str:
+        """Filesystem UUID + path inside it (history key; survives remounts)."""
+        if getattr(self, "_identity", None) is None:
+            from .identity import local_identity
+            self._identity = local_identity(self.root)
+        return self._identity
+
     def _p(self, rel: str) -> str:
         validate_rel(rel)
         return os.path.join(self.root, rel) if rel else self.root

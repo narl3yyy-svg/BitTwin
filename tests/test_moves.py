@@ -107,10 +107,10 @@ class MoveTests(Base):
         self.run_sync(mode=SyncMode.MIRROR)
         from bittwin.core import baseline
         lfs, rfs = LocalFS(self.L), LocalFS(self.R)
-        hist = baseline.load(lfs.uri, rfs.uri)
+        hist = baseline.load_for(lfs, rfs)
         for rec in hist.values():
             rec.pop("sha", None)
-        baseline.save(lfs.uri, rfs.uri, hist)
+        baseline.save_for(lfs, rfs, hist)
         os.rename(os.path.join(self.L, "notes.txt"), os.path.join(self.L, "renamed.txt"))
         self.assertEqual(pending(self.compare(mode=SyncMode.MIRROR)),
                          [("notes.txt", Action.DELETE_RIGHT), ("renamed.txt", Action.COPY_LTR)])

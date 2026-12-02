@@ -155,6 +155,11 @@ both sides looked like (stored locally in `~/.local/state/BitTwin/pairs/`). The 
 file missing on one side that is *unchanged* on the other was deleted on purpose, so it's
 removed from the other side too. On the very first two-way sync there's no history, so
 BitTwin **never deletes anything**; it only adds what's missing on each side.
+The history belongs to the **drive**, not to its mount path: for local folders it is
+keyed by the filesystem's UUID and the folder's path on that filesystem, so a USB stick
+that mounts as `/media/you/USB1` instead of `/media/you/USB` keeps its history. (Where
+no UUID is available, e.g. on network mounts, the path is used. SFTP sides are keyed by
+user, host, port and folder.)
 
 **Scrub: finding silent corruption.** After every sync (in every mode) and every
 *Verify bit for bit*, BitTwin remembers the verified SHA-256 of each file pair that is in

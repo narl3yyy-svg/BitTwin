@@ -52,3 +52,45 @@ def save(left_uri: str, right_uri: str, entries: dict) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+
+
+# ------------------------------------------------- keyed by side identity
+def identity(fs) -> str:
+    """The history key of a side: filesystem UUID + path for local folders
+    (see identity.py), user@host:port/path for SFTP."""
+    ident = getattr(fs, "identity", None)
+    return ident if isinstance(ident, str) and ident else fs.uri
+
+
+def _migrate(old_l: str, old_r: str, new_l: str, new_r: str) -> None:
+    """Move a history file stored under the old (mount path) key to the new
+    identity key, once. Nothing happens if the new file already exists."""
+    new_path = _path(new_l, new_r)
+    old_path = _path(old_l, old_r)
+    if old_path == new_path or os.path.exists(new_path) or not os.path.exists(old_path):
+        return
+    try:
+        with open(old_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    swapped = data.get("left") == old_r and data.get("right") == old_l
+    entries = data.get("entries", {})
+    if swapped:
+        save(new_r, new_l, entries)
+    else:
+        save(new_l, new_r, entries)
+    try:
+        os.remove(old_path)
+    except OSError:
+        pass
+
+
+def load_for(lfs, rfs) -> dict:
+    lid, rid = identity(lfs), identity(rfs)
+    _migrate(lfs.uri, rfs.uri, lid, rid)
+    return load(lid, rid)
+
+
+def save_for(lfs, rfs, entries: dict) -> None:
+    save(identity(lfs), identity(rfs), entries)
