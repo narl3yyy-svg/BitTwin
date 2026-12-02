@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QFra
 
 from .. import __version__
 from ..core import pairs, session
+from ..settings import load_options, save_options
 from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey
 from ..core.location import Location
 from ..core.log import logs_dir
@@ -337,45 +338,11 @@ class MainWindow(QMainWindow):
 
     # ============================================================ settings
     def _load_options(self) -> Options:
-        o = Options()
-        s = self.settings
-        try:
-            o.mode = SyncMode(s.value("mode", o.mode.value))
-            o.direction = Direction(s.value("direction", o.direction.value))
-            o.compare = CompareMethod(s.value("compare", o.compare.value))
-        except ValueError:
-            pass
-        o.time_tolerance = float(s.value("time_tolerance", o.time_tolerance))
-        o.archive = s.value("archive", o.archive, type=bool)
-        o.reverify_source = s.value("reverify_source", o.reverify_source, type=bool)
-        o.conflict_newer_wins = s.value("conflict_newer_wins", o.conflict_newer_wins, type=bool)
-        o.retries = int(s.value("retries", o.retries))
-        o.server_hash = s.value("server_hash", o.server_hash, type=bool)
-        o.mass_delete_percent = float(s.value("mass_delete_percent", o.mass_delete_percent))
-        o.mass_delete_count = int(s.value("mass_delete_count", o.mass_delete_count))
-        ex = s.value("excludes", None)
-        if ex:
-            try:
-                o.excludes = json.loads(ex)
-            except ValueError:
-                pass
-        return o
+        return load_options(self.settings)
 
     def _save_options(self) -> None:
-        s, o = self.settings, self.opts
-        s.setValue("mode", o.mode.value)
-        s.setValue("direction", o.direction.value)
-        s.setValue("compare", o.compare.value)
-        s.setValue("time_tolerance", o.time_tolerance)
-        s.setValue("archive", o.archive)
-        s.setValue("reverify_source", o.reverify_source)
-        s.setValue("conflict_newer_wins", o.conflict_newer_wins)
-        s.setValue("retries", o.retries)
-        s.setValue("server_hash", o.server_hash)
-        s.setValue("mass_delete_percent", o.mass_delete_percent)
-        s.setValue("mass_delete_count", o.mass_delete_count)
-        s.setValue("excludes", json.dumps(o.excludes))
-        s.setValue("theme", self.theme_choice)
+        save_options(self.settings, self.opts)
+        self.settings.setValue("theme", self.theme_choice)
 
     def _loc_to_json(self, loc: Location) -> str:
         if not loc.is_set:

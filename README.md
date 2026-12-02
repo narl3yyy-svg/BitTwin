@@ -194,6 +194,36 @@ skipped until you decide.
 
 ---
 
+## Command line
+
+`bittwin` with a command runs without a window (also over SSH or in a terminal without a
+display). It uses the same engine, settings and safety checks as the window:
+
+```
+bittwin compare LEFT RIGHT [--mode mirror|update|two-way] [--direction ltr|rtl] [--content] [--json]
+bittwin sync    LEFT RIGHT [same options] [--yes] [--allow-mass-delete]
+bittwin verify  LEFT RIGHT [--json]
+bittwin scrub   LEFT RIGHT [--repair] [--json]
+bittwin pair    list | run NAME [--yes] [--allow-mass-delete]
+```
+
+- A side is a folder or `sftp://user@host:port/path`. SFTP sides use the connection you
+  saved in the window (key file) and, if you chose to save it, the passphrase from the
+  system keyring; otherwise BitTwin asks for it in the terminal. **Unknown server keys
+  are refused** on the command line: connect once in the window and confirm the
+  fingerprint first.
+- `sync` prints the plan and asks before changing anything (`--yes` skips the question;
+  without a terminal `--yes` is required). The mass-deletion guard applies:
+  a sync that would empty or largely empty a side needs `--allow-mass-delete`.
+- **Exit codes:** `0` in sync / success, `1` differences found (`compare`, `verify`),
+  `2` errors, `3` corruption found (`scrub`, also when `--repair` fixed it), `130`
+  cancelled. **Ctrl+C** stops safely within the current file, like *Cancel*; press it
+  twice to abort immediately.
+- Only Python's own `argparse`: no new dependency. Like the window, it only does something
+  when you run it: no background service, no scheduler.
+
+---
+
 ## SFTP (remote servers and cloud drives)
 
 Click **SFTP…** on either side:
