@@ -42,6 +42,14 @@ tools/build-deb.sh dist >/dev/null
 ( cd dist && sha256sum "${NAME}.tar.gz" "bittwin_${VERSION}_all.deb" > SHA256SUMS )
 
 if [ "$SIGN" = 1 ]; then
+    if [ -n "${MINISIGN_KEY:-}" ] && ! command -v minisign >/dev/null 2>&1; then
+        echo "MINISIGN_KEY is set but minisign is not installed: sudo apt install minisign" >&2
+        exit 1
+    fi
+    if [ -n "${MINISIGN_KEY:-}" ] && [ ! -f "$MINISIGN_KEY" ]; then
+        echo "Signing key not found: $MINISIGN_KEY" >&2
+        exit 1
+    fi
     if command -v minisign >/dev/null 2>&1; then
         key="${MINISIGN_KEY:-$HOME/.minisign/minisign.key}"
         minisign -S -s "$key" -m dist/SHA256SUMS -t "BitTwin ${VERSION} ($(git rev-parse --short HEAD))"
