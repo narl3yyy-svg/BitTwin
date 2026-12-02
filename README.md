@@ -168,6 +168,14 @@ corrupted file is kept in the archive. Scrub never runs on its own; press the bu
 when you want it (e.g. every few months for an archive drive). Over SFTP it reads files
 back through the server, with the cache caveat described in the SFTP section.
 
+**Moved and renamed files.** If a file was moved or renamed on one side since the last
+sync (Mirror and Two-way), BitTwin finds it by size and stored SHA-256 and plans a
+**Move** (a rename on the other side) instead of copying it again and removing the old
+one, so renaming a folder of photos costs seconds instead of a full copy. Before
+renaming, the old copy is re-read and must still have that exact hash; if it doesn't,
+BitTwin falls back to a normal verified copy. Moves appear in the preview and can be
+turned back into a copy with right-click. Update mode never moves (it never removes).
+
 **Conflicts.** If a file was changed on *both* sides since the last sync, it's marked
 **⚠ Conflict**. By default the newer file wins and the older one goes to the archive.
 You can change that per file (right-click) or turn it off in Settings so conflicts are

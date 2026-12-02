@@ -97,9 +97,65 @@ class Planner:
             if l and r and l.rel != r.rel and it.status == Status.EQUAL:
                 it.note = f"Same file - the name differs only in case ('{l.rel}' / '{r.rel}')"
             items.append(it)
+        if self.opts.mode != SyncMode.UPDATE:   # Update never removes the old path
+            self._detect_moves(items, baseline)
         if self.opts.mode == SyncMode.TWO_WAY:
             self._fix_two_way_dirs(items)
         return items
+
+    # ---------------------------------------------------------------- moves
+    def _detect_moves(self, items: list[PlanItem], baseline: Baseline) -> None:
+        """A file that disappeared from one path while a file with the same
+        size and SHA-256 appeared at another path on the same side was moved
+        or renamed: rename it on the other side instead of copying it again
+        and deleting the old one.
+
+        The old copy must still be exactly as recorded in the history (size,
+        mtime and stored hash); the new path is hashed on its side (only for
+        size matches). The executor re-checks the old copy's hash before
+        renaming and falls back to a normal copy if it differs."""
+        gone: dict[tuple[str, int], list[PlanItem]] = {}
+        for it in items:
+            if it.is_dir or it.action not in (Action.DELETE_LEFT, Action.DELETE_RIGHT):
+                continue
+            side = "L" if it.action == Action.DELETE_LEFT else "R"
+            e = it.left if side == "L" else it.right
+            rec = baseline.get(it.rel)
+            if (e is None or e.is_link or e.size == 0 or not rec or not rec.get("sha")
+                    or rec.get("is_dir") or rec.get("size") != e.size
+                    or abs(rec.get("lm" if side == "L" else "rm", -1.0) - e.mtime) > 1e-6):
+                continue
+            gone.setdefault((side, e.size), []).append(it)
+        if not gone:
+            return
+        for it in items:
+            if it.action == Action.COPY_LTR and it.right is None:
+                side, src_fs, e = "R", self.left_fs, it.left
+            elif it.action == Action.COPY_RTL and it.left is None:
+                side, src_fs, e = "L", self.right_fs, it.right
+            else:
+                continue
+            cands = gone.get((side, e.size))
+            if not cands or src_fs is None:
+                continue
+            if self.cancel and self.cancel():
+                raise Cancelled()
+            try:
+                digest = self._digest(src_fs, e)
+            except OSError:
+                continue
+            for old in cands:
+                if baseline[old.rel]["sha"] == digest:
+                    cands.remove(old)
+                    it.action = it.suggested = Action.MOVE_RIGHT if side == "R" else Action.MOVE_LEFT
+                    it.status = Status.MOVED
+                    it.move_from, it.move_hash = old.rel, digest
+                    it.note = f"Moved from '{old.rel}' - renamed instead of copied again"
+                    old.alt_action = old.action
+                    old.action = old.suggested = Action.NONE
+                    old.moved_to = it.rel
+                    old.note = f"Moved to '{it.rel}'"
+                    break
 
     # ------------------------------------------ case-insensitive targets
     def _all_writes(self) -> frozenset:
@@ -274,7 +330,7 @@ class Planner:
         """A folder may only be deleted if nothing inside it is being kept."""
         keep: set[str] = set()
         for it in items:
-            if it.is_dir:
+            if it.is_dir or it.moved_to:
                 continue
             if it.action not in (Action.DELETE_LEFT, Action.DELETE_RIGHT):
                 for p in _parent_dirs(it.rel):
@@ -308,7 +364,10 @@ def baseline_from_plan(items: list[PlanItem], old: Baseline, now: Optional[float
     new: Baseline = dict(old) if partial else {}
     for it in items:
         l, r = it.left, it.right
-        if it.action == Action.NONE:
+        if it.action == Action.NONE and it.moved_to and not it.done:
+            if it.rel in old:     # its move did not happen: keep the history
+                new[it.rel] = old[it.rel]
+        elif it.action == Action.NONE:
             if l and r and it.status == Status.EQUAL:
                 if l.is_dir:
                     new[it.rel] = _rec(l, r)
@@ -321,8 +380,8 @@ def baseline_from_plan(items: list[PlanItem], old: Baseline, now: Optional[float
                     else:
                         new[it.rel] = _rec(l, r)
         elif it.done and not it.error:
-            if it.action in (Action.COPY_LTR, Action.COPY_RTL,
-                             Action.MKDIR_LEFT, Action.MKDIR_RIGHT):
+            if it.action in (Action.COPY_LTR, Action.COPY_RTL, Action.MOVE_LEFT,
+                             Action.MOVE_RIGHT, Action.MKDIR_LEFT, Action.MKDIR_RIGHT):
                 nl, nr = it.left_after or l, it.right_after or r
                 if nl and nr:
                     new[it.rel] = _rec(nl, nr, it.digest or None, now if it.digest else None)

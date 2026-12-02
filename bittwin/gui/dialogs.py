@@ -504,10 +504,14 @@ class SettingsDialog(QDialog):
 # ==================================================================== confirm
 def plan_stats(items: list[PlanItem]) -> dict:
     s = {"ltr": 0, "ltr_bytes": 0, "rtl": 0, "rtl_bytes": 0, "mk_l": 0, "mk_r": 0,
-         "del_l": 0, "del_r": 0, "skip": 0, "equal": 0}
+         "del_l": 0, "del_r": 0, "mv_l": 0, "mv_r": 0, "skip": 0, "equal": 0}
     for it in items:
         a = it.action
-        if a == Action.COPY_LTR:
+        if a == Action.MOVE_RIGHT:
+            s["mv_r"] += 1
+        elif a == Action.MOVE_LEFT:
+            s["mv_l"] += 1
+        elif a == Action.COPY_LTR:
             s["ltr"] += 1
             s["ltr_bytes"] += it.copy_bytes
         elif a == Action.COPY_RTL:
@@ -556,6 +560,8 @@ class ConfirmDialog(QDialog):
             ("Copy to right  →", f"{st['ltr']:,} files", human_size(st['ltr_bytes']), st["ltr"], "accent"),
             ("←  Copy to left", f"{st['rtl']:,} files", human_size(st['rtl_bytes']), st["rtl"], "accent"),
             ("New folders", f"{st['mk_l'] + st['mk_r']:,}", "", st["mk_l"] + st["mk_r"], "accent"),
+            ("Move / rename on right", f"{st['mv_r']:,} files", "", st["mv_r"], "accent"),
+            ("Move / rename on left", f"{st['mv_l']:,} files", "", st["mv_l"], "accent"),
             (f"{verb} on right", f"{st['del_r']:,} items", "", st["del_r"], "danger"),
             (f"{verb} on left", f"{st['del_l']:,} items", "", st["del_l"], "danger"),
             ("Skipped", f"{st['skip']:,}", "", st["skip"], "muted"),
@@ -639,6 +645,8 @@ class ResultDialog(QDialog):
         stats = [("Copied", f"{summary.copied:,}"), ("Data", human_size(summary.copied_bytes)),
                  ("Verified", f"{summary.verified:,}"), ("Removed", f"{summary.deleted:,}"),
                  ("Folders", f"{summary.dirs_created:,}"), ("Failed", f"{summary.failed:,}")]
+        if getattr(summary, "moved", 0):
+            stats.insert(4, ("Moved", f"{summary.moved:,}"))
         for i, (k, v) in enumerate(stats):
             box = QVBoxLayout()
             val = QLabel(v)

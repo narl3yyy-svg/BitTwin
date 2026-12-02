@@ -44,6 +44,8 @@ class Action(str, enum.Enum):
     DELETE_RIGHT = "delete_right"
     MKDIR_LEFT = "mkdir_left"
     MKDIR_RIGHT = "mkdir_right"
+    MOVE_LEFT = "move_left"        # rename a file on the left (it was moved on the right)
+    MOVE_RIGHT = "move_right"      # rename a file on the right (it was moved on the left)
     SKIP = "skip"                  # user / planner decided not to touch it
 
 
@@ -61,6 +63,7 @@ class Status(str, enum.Enum):
     SYMLINK = "symlink"            # symlinks are never followed or copied
     NAME_COLLISION = "name_collision"  # names differ only in case; target can't hold both
     INVALID_NAME = "invalid_name"      # name not allowed on the target filesystem
+    MOVED = "moved"                    # same content now at another path on one side
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,14 @@ class PlanItem:
     # Actions that must never run for this item, even if picked by hand
     # (e.g. copying a name the target filesystem cannot store).
     blocked: frozenset = frozenset()
+    # Moves: the item at the new path carries move_from (old path on the side
+    # being changed) and move_hash (the SHA-256 both copies must have). The
+    # item at the old path carries moved_to and alt_action, the action it
+    # had before the move was detected (used if the move is not done).
+    move_from: str = ""
+    move_hash: str = ""
+    moved_to: str = ""
+    alt_action: Action = Action.NONE
     # filled in by the executor
     done: bool = False
     error: str = ""
@@ -117,6 +128,10 @@ class PlanItem:
     @property
     def is_copy(self) -> bool:
         return self.action in (Action.COPY_LTR, Action.COPY_RTL)
+
+    @property
+    def is_move(self) -> bool:
+        return self.action in (Action.MOVE_LEFT, Action.MOVE_RIGHT)
 
     @property
     def is_delete(self) -> bool:
@@ -157,6 +172,7 @@ class Summary:
     copied_bytes: int = 0
     verified: int = 0
     deleted: int = 0
+    moved: int = 0
     dirs_created: int = 0
     skipped: int = 0
     failed: int = 0

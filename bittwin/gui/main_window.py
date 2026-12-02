@@ -554,13 +554,16 @@ class MainWindow(QMainWindow):
         self.model.set_items(items)
         self.stack.setCurrentIndex(1)
         st = plan_stats(items)
-        work = st["ltr"] + st["rtl"] + st["mk_l"] + st["mk_r"] + st["del_l"] + st["del_r"]
+        work = (st["ltr"] + st["rtl"] + st["mk_l"] + st["mk_r"] + st["del_l"] + st["del_r"]
+                + st["mv_l"] + st["mv_r"])
         attention = sum(1 for i in items if i.status in ATTENTION)
         bits = []
         if st["ltr"] or st["mk_r"]:
             bits.append(f"→ {st['ltr']:,} files ({human_size(st['ltr_bytes'])})")
         if st["rtl"] or st["mk_l"]:
             bits.append(f"← {st['rtl']:,} files ({human_size(st['rtl_bytes'])})")
+        if st["mv_l"] or st["mv_r"]:
+            bits.append(f"↷ {st['mv_l'] + st['mv_r']:,} moved")
         if st["del_l"] or st["del_r"]:
             bits.append(f"{st['del_l'] + st['del_r']:,} to remove")
         if attention:

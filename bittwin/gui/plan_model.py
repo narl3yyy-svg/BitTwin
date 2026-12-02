@@ -19,6 +19,8 @@ ACTION_TEXT = {
     Action.DELETE_RIGHT: "Remove  ✕",
     Action.MKDIR_LEFT: "←  Create",
     Action.MKDIR_RIGHT: "Create  →",
+    Action.MOVE_LEFT: "←  Move",
+    Action.MOVE_RIGHT: "Move  →",
     Action.SKIP: "Skip",
 }
 
@@ -36,6 +38,7 @@ STATUS_TEXT = {
     Status.SYMLINK: "Symbolic link",
     Status.NAME_COLLISION: "Name clash (case)",
     Status.INVALID_NAME: "Name not allowed on target",
+    Status.MOVED: "Moved / renamed",
 }
 
 ATTENTION = {Status.CONFLICT, Status.DIFFERENT, Status.TYPE_MISMATCH,
@@ -155,6 +158,8 @@ class PlanModel(QAbstractTableModel):
         if it.done:
             return "✓  Done"
         if it.action == Action.NONE:
+            if it.moved_to:
+                return "Moved ↷"
             return "=" if it.status == Status.EQUAL else "Keep"
         text = ACTION_TEXT.get(it.action, "")
         if it.status == Status.CONFLICT:

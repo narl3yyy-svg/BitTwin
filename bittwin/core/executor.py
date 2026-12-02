@@ -93,20 +93,31 @@ class Executor:
     def run(self, items: list[PlanItem]) -> Summary:
         s = Summary()
         passes = 3 if self.opts.reverify_source else 2
+        by_rel = {it.rel: it for it in items}
+        self._moved_from: dict[str, PlanItem] = {}
+        for it in items:
+            # The old path of a detected move gets its original action back if
+            # the move itself was overridden (e.g. "copy instead").
+            if it.moved_to and it.action == Action.NONE:
+                partner = by_rel.get(it.moved_to)
+                if partner is None or not partner.is_move or partner.move_from != it.rel:
+                    it.action = it.alt_action
+                else:
+                    self._moved_from[it.rel] = it
         work = [it for it in items if it.action not in (Action.NONE, Action.SKIP)]
         self._work_total = sum(it.copy_bytes for it in work) * passes + len(work)
         self._started = time.monotonic()
 
         mkdirs = sorted((it for it in work if it.action in (Action.MKDIR_LEFT, Action.MKDIR_RIGHT)),
                         key=lambda it: it.rel.count("/"))
-        copies = [it for it in work if it.is_copy]
+        copies = [it for it in work if it.is_move] + [it for it in work if it.is_copy]
         file_deletes = [it for it in work if it.is_delete and not it.is_dir]
         dir_deletes = sorted((it for it in work if it.is_delete and it.is_dir),
                              key=lambda it: it.rel.count("/"), reverse=True)
         s.skipped = sum(1 for it in items if it.action == Action.SKIP)
 
         try:
-            for group, fn in ((mkdirs, self._do_mkdir), (copies, self._do_copy),
+            for group, fn in ((mkdirs, self._do_mkdir), (copies, self._do_transfer),
                               (file_deletes, self._do_delete), (dir_deletes, self._do_rmdir)):
                 for it in group:
                     self._check_cancel()
@@ -132,7 +143,8 @@ class Executor:
 
     # ------------------------------------------------------------- helpers
     def _sides(self, action: Action) -> tuple[str, str]:
-        if action in (Action.COPY_LTR, Action.MKDIR_RIGHT, Action.DELETE_RIGHT):
+        if action in (Action.COPY_LTR, Action.MKDIR_RIGHT, Action.DELETE_RIGHT,
+                      Action.MOVE_RIGHT):
             return "L", "R"
         return "R", "L"
 
@@ -283,6 +295,59 @@ class Executor:
         else:
             it.note = "Folder kept - it still contains excluded or skipped items"
             self._log("KEPT", dst, it.rel, "(not empty)")
+
+    def _do_transfer(self, it: PlanItem, s: Summary) -> None:
+        if it.is_move:
+            self._do_move(it, s)
+        else:
+            self._do_copy(it, s)
+
+    def _do_move(self, it: PlanItem, s: Summary) -> None:
+        """Rename the old copy on the destination side to the new path, after
+        checking it still has exactly the content of the moved source file.
+        Otherwise fall back to a normal verified copy (and remove the old path
+        as the plan intended)."""
+        src, dst = self._sides(it.action)
+        fs = self.fs[dst]
+        entry: Entry = it.left if src == "L" else it.right
+        old = it.move_from
+        self._phase = "Checking moved file"
+        st = fs.stat(old)
+        ok = (st is not None and not st.is_dir and not st.is_link and st.size == entry.size
+              and fs.stat(it.rel) is None)
+        if ok:
+            digest, _ = fs.hash_file(old, uncached=True, progress=self._tick, cancel=self.cancel)
+            ok = digest == it.move_hash
+        if not ok:
+            self._log("MOVE-FALLBACK", dst, old, "->", it.rel, "(content changed - copying)")
+            it.action = Action.COPY_LTR if src == "L" else Action.COPY_RTL
+            it.note = "The old copy no longer matched - copied instead of moved"
+            self._do_copy(it, s)
+            partner = self._moved_from.get(old)
+            if partner is not None and partner.alt_action != Action.NONE:
+                if fs.stat(old) is not None:
+                    self._discard(dst, old)
+                    s.deleted += 1
+                partner.action = partner.alt_action
+                partner.done = True
+            return
+        self._phase = "Moving"
+        self._ensure_parent(dst, it.rel)
+        fs.move(old, it.rel)
+        fs.set_attrs(it.rel, entry.mtime, entry.mode)
+        final = fs.stat(it.rel)
+        if final is None or final.size != entry.size:
+            raise SyncError("File missing or wrong size after the move")
+        it.digest = it.move_hash
+        if dst == "R":
+            it.left_after, it.right_after = entry, final
+        else:
+            it.left_after, it.right_after = final, entry
+        s.moved += 1
+        partner = self._moved_from.get(old)
+        if partner is not None:
+            partner.done = True
+        self._log("MOVED", dst, old, "->", it.rel, f"sha256={it.move_hash}", "VERIFIED")
 
     def _do_copy(self, it: PlanItem, s: Summary) -> None:
         src, dst = self._sides(it.action)
