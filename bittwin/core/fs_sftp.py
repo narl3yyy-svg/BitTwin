@@ -6,17 +6,18 @@ import base64
 import hashlib
 import os
 import posixpath
+import secrets as _secrets
 import socket
 import stat
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Optional
 
 import paramiko
-from paramiko.sftp import CMD_EXTENDED, CMD_EXTENDED_REPLY
 
+from . import sftp_compat
 from .fs_local import (CHUNK, ancestors, is_excluded, is_safe_name, join_rel, temp_name_for,
                        validate_rel)
-from .model import Cancelled, Entry, UnsafePath
+from .model import TEMP_SUFFIX, Cancelled, Entry, UnsafePath
 
 ProgressCB = Optional[Callable[[int], None]]
 CancelCB = Optional[Callable[[], bool]]
@@ -160,7 +161,7 @@ def connect(cfg: SFTPConfig, timeout: float = 15.0) -> tuple[paramiko.SSHClient,
     transport = client.get_transport()
     if transport:
         transport.set_keepalive(30)
-    sftp = client.open_sftp()
+    sftp = sftp_compat.open_sftp(client)
     return client, sftp
 
 
@@ -217,8 +218,8 @@ class SFTPFS:
 
     def free_space(self) -> Optional[int]:
         try:
-            t, msg = self.sftp._request(CMD_EXTENDED, "statvfs@openssh.com", self.root)
-            if t != CMD_EXTENDED_REPLY:
+            msg = sftp_compat.extended(self.sftp, "statvfs@openssh.com", self.root)
+            if msg is None:
                 return None
             msg.get_int64()            # f_bsize
             frsize = msg.get_int64()   # f_frsize
@@ -335,12 +336,14 @@ class SFTPFS:
         try:
             f.flush()
             # wait for every pipelined write to be acknowledged
-            self.sftp._finish_responses(f)
-            try:
-                # Ask the server to fsync (OpenSSH extension); ignore if unsupported.
-                self.sftp._request(CMD_EXTENDED, "fsync@openssh.com", f.handle)
-            except Exception:
-                pass
+            sftp_compat.wait_for_writes(self.sftp, f)
+            if sftp_compat.has_extension(self.sftp, "fsync@openssh.com") is not False:
+                try:
+                    # Ask the server to fsync (OpenSSH extension).
+                    sftp_compat.extended(self.sftp, "fsync@openssh.com", f.handle)
+                except IOError as exc:
+                    if not sftp_compat.is_unsupported(self.sftp, exc, "fsync@openssh.com"):
+                        raise
         finally:
             f.close()
 
@@ -355,18 +358,50 @@ class SFTPFS:
         self.sftp.utime(path, (int(mtime), int(mtime)))
 
     def replace(self, src_rel: str, dst_rel: str) -> None:
+        """Atomically put src in place of dst (dst may or may not exist)."""
         self._guard(src_rel)
         self._guard(dst_rel)
         src, dst = self._p(src_rel), self._p(dst_rel)
         try:
             self.sftp.posix_rename(src, dst)
-        except IOError:
-            # Server lacks posix-rename: fall back to remove + rename.
-            try:
-                self.sftp.remove(dst)
-            except IOError:
-                pass
+            return
+        except IOError as exc:
+            # Only work around a server that does not implement posix-rename.
+            # Any other error (permission, disk, I/O) is reported unchanged.
+            if not sftp_compat.is_unsupported(self.sftp, exc, "posix-rename@openssh.com"):
+                raise
+        self._replace_fallback(src, dst)
+
+    def _replace_fallback(self, src: str, dst: str) -> None:
+        """Replace without posix-rename, never deleting dst first.
+
+        1. move the old dst aside to a hidden name, 2. rename src into place,
+        3. remove the aside copy. If step 2 fails, the aside copy is renamed
+        back, so the old file is never lost. (A crash between 1 and 2 leaves the
+        old file under the hidden aside name, which syncs never touch.)"""
+        try:
+            self.sftp.lstat(dst)
+            exists = True
+        except FileNotFoundError:
+            exists = False
+        if not exists:
             self.sftp.rename(src, dst)
+            return
+        head, tail = posixpath.split(dst)
+        aside = posixpath.join(head, f".{tail}.{_secrets.token_hex(4)}.old{TEMP_SUFFIX}")
+        self.sftp.rename(dst, aside)
+        try:
+            self.sftp.rename(src, dst)
+        except BaseException:
+            try:
+                self.sftp.rename(aside, dst)
+            except IOError:
+                pass  # the old file is still safe under the aside name
+            raise
+        try:
+            self.sftp.remove(aside)
+        except IOError:
+            pass
 
     def _makedirs(self, path: str) -> None:
         parts = []

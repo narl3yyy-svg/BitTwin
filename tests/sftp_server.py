@@ -12,7 +12,9 @@ import logging
 
 import paramiko
 from paramiko import SFTPAttributes, SFTPHandle, SFTPServer, SFTPServerInterface
-from paramiko.sftp import SFTP_FAILURE, SFTP_OK
+from paramiko import Message
+from paramiko.sftp import (CMD_EXTENDED, CMD_INIT, CMD_VERSION, SFTP_FAILURE, SFTP_OK,
+                           SFTP_OP_UNSUPPORTED, SFTPError)
 
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
@@ -50,8 +52,64 @@ class _Handle(SFTPHandle):
             return SFTPServer.convert_errno(e.errno)
 
 
+# What OpenSSH's sftp-server advertises (the subset BitTwin uses).
+OPENSSH_EXTENSIONS = {
+    "posix-rename@openssh.com": "1",
+    "hardlink@openssh.com": "1",
+    "fsync@openssh.com": "1",
+}
+
+
+class _ExtSFTPServer(SFTPServer):
+    """paramiko's SFTP server, advertising and handling the OpenSSH extensions
+    listed in the interface's EXTENSIONS (paramiko itself only advertises
+    check-file)."""
+
+    def _send_server_version(self):
+        t, data = self._read_packet()
+        if t != CMD_INIT:
+            raise SFTPError("Incompatible sftp protocol")
+        msg = Message()
+        msg.add_int(3)
+        for name, value in getattr(self.server, "EXTENSIONS", {}).items():
+            msg.add_string(name)
+            msg.add_string(value)
+        self._send_packet(CMD_VERSION, msg)
+        return 3
+
+    def _process(self, t, request_number, msg):
+        if t == CMD_EXTENDED:
+            tag = msg.get_text()
+            ext = getattr(self.server, "EXTENSIONS", {})
+            if tag == "hardlink@openssh.com" and tag in ext:
+                old, new = msg.get_text(), msg.get_text()
+                self._send_status(request_number, self.server.hardlink(old, new))
+                return
+            if tag == "fsync@openssh.com" and tag in ext:
+                handle = msg.get_binary()
+                h = self.file_table.get(handle)
+                if h is None:
+                    self._send_status(request_number, SFTP_FAILURE, "Invalid handle")
+                    return
+                try:
+                    h.writefile.flush()
+                    os.fsync(h.writefile.fileno())
+                except OSError as e:
+                    self._send_status(request_number, SFTPServer.convert_errno(e.errno))
+                    return
+                self._send_status(request_number, SFTP_OK)
+                return
+            if tag == "posix-rename@openssh.com" and tag not in ext:
+                self._send_status(request_number, SFTP_OP_UNSUPPORTED)
+                return
+            msg.rewind()
+            msg.get_int()  # request number, already parsed by the caller
+        super()._process(t, request_number, msg)
+
+
 class _SFTP(SFTPServerInterface):
     ROOT = "/"
+    EXTENSIONS = OPENSSH_EXTENSIONS
 
     def _real(self, path):
         return os.path.join(self.ROOT, self.canonicalize(path).lstrip("/"))
@@ -131,6 +189,13 @@ class _SFTP(SFTPServerInterface):
             return SFTPServer.convert_errno(e.errno)
         return SFTP_OK
 
+    def hardlink(self, old, new):
+        try:
+            os.link(self._real(old), self._real(new))
+        except OSError as e:
+            return SFTPServer.convert_errno(e.errno)
+        return SFTP_OK
+
     def mkdir(self, path, attr):
         try:
             os.mkdir(self._real(path))
@@ -185,7 +250,7 @@ class TestSFTPServer:
         class Bound(self.sftp_cls):
             ROOT = root
 
-        t.set_subsystem_handler("sftp", SFTPServer, Bound)
+        t.set_subsystem_handler("sftp", _ExtSFTPServer, Bound)
         self._transports.append(t)
         try:
             t.start_server(server=_Server(self.client_pubkey, self.username))
