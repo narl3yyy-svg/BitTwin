@@ -77,3 +77,11 @@ For example:
   until BitTwin closes.
 - BitTwin protects against tricks *during* a sync. It can't protect files from
   another program that has your user permissions.
+
+## Release integrity
+
+Release files are listed in `SHA256SUMS`, which is signed with the maintainer's
+minisign key (or GPG) on the maintainer's machine; CI never holds a signing key. A
+checksum by itself only detects corruption - verify the signature with the public key
+published in the repository's README before trusting the checksums. See *Verifying a
+download* in the README.

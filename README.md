@@ -372,13 +372,28 @@ Found a security problem? Please report it privately as described in [SECURITY.m
 
 ### Verifying a download
 
-Each release comes with a `SHA256SUMS` file. After downloading both files into the same folder:
+Each release has a `SHA256SUMS` file and a **signature** of it (`SHA256SUMS.minisig`, made
+with [minisign](https://jedisct1.github.io/minisign/), or `SHA256SUMS.asc` with GPG).
+
+**A checksum alone only detects corruption, not tampering:** anyone who could replace the
+download could replace `SHA256SUMS` too. The signature is what shows the files come from
+the maintainer, so check it first, with the public key from this repository
+(`bittwin-release.pub`, also shown below) - not one taken from the same download page.
 
 ```bash
-sha256sum -c SHA256SUMS
+sudo apt install minisign
+minisign -Vm SHA256SUMS -p bittwin-release.pub   # must say "Signature and comment signature verified"
+sha256sum -c SHA256SUMS                          # then each file must say OK
 ```
 
-`OK` means your download is exactly what was published.
+Release public key (minisign):
+
+```
+(added with the first signed release - until then, releases are not signed)
+```
+
+Releases are built and signed on the maintainer's machine with `tools/make-release.sh`;
+the signing key never goes to CI.
 
 ---
 
@@ -399,7 +414,8 @@ BitTwin/
 │   └── gui/               # PyQt6 interface
 ├── assets/                # icon, desktop entry
 ├── docs/                  # screenshots
-├── tools/make-release.sh  # builds a release archive + SHA256SUMS
+├── tools/make-release.sh  # builds the release files + signed SHA256SUMS
+├── tools/build-deb.sh     # builds the .deb package with dpkg-deb
 ├── tests/                 # engine, SFTP, security and GUI tests (built-in test SFTP server)
 ├── .github/workflows/     # CI (tests on Ubuntu 24.04 + 26.04, Bandit, ShellCheck) and CodeQL
 └── SECURITY.md            # how to report a vulnerability
