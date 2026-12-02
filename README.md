@@ -246,11 +246,13 @@ minisign -Vm SHA256SUMS -p bittwin-release.pub   # must say "Signature and comme
 sha256sum -c SHA256SUMS                          # then each file must say OK
 ```
 
-Release public key (minisign):
+Release public key (minisign, key ID `A79FA70E7E8634DB`):
 
 ```
-(added with the first signed release - until then, releases are not signed)
+RWTbNIZ+Dqefpw9VWJwzhl8wZmxg+eiExTMd8uh+IR0+fOPWepuPcCIR
 ```
+
+Releases before 1.3.0 were not signed.
 
 Releases are built and signed on the maintainer's machine with `tools/make-release.sh`;
 the signing key never goes to CI.
