@@ -441,7 +441,12 @@ class SettingsDialog(QDialog):
         self.reverify = QCheckBox("Re-read the source after every copy (detects failing drives / cables)")
         self.reverify.setChecked(opts.reverify_source)
         self.newer = QCheckBox("Two-way: resolve conflicts in favour of the newer file")
+        self._newer_choice = opts.conflict_newer_wins
         self.newer.setChecked(opts.conflict_newer_wins)
+        self.newer.toggled.connect(lambda on: setattr(self, "_newer_choice", on)
+                                   if self.newer.isEnabled() else None)
+        self.archive.toggled.connect(self._archive_toggled)
+        self._archive_toggled(opts.archive)
         self.server_hash = QCheckBox("SFTP: hash on the server (needs shell access)")
         self.server_hash.setChecked(opts.server_hash)
         self.server_hash.setToolTip(
@@ -516,12 +521,25 @@ class SettingsDialog(QDialog):
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
 
+    def _archive_toggled(self, on: bool) -> None:
+        """Newer-wins needs the archive: shown off (and disabled) without it."""
+        self.newer.setEnabled(on)
+        self.newer.blockSignals(True)
+        self.newer.setChecked(self._newer_choice if on else False)
+        self.newer.blockSignals(False)
+        self.newer.setToolTip(
+            "When a file was changed on both sides, copy the newer one over the older one\n"
+            "(the older one is kept in the archive). Off: conflicts are skipped until you\n"
+            "choose a side with right-click." if on else
+            "Not available while the archive is off: resolving a conflict would then\n"
+            "permanently overwrite one side's changes.")
+
     def apply_to(self, opts: Options) -> str:
         opts.compare = CompareMethod(self.compare.currentData())
         opts.time_tolerance = self.tol.value()
         opts.archive = self.archive.isChecked()
         opts.reverify_source = self.reverify.isChecked()
-        opts.conflict_newer_wins = self.newer.isChecked()
+        opts.conflict_newer_wins = self._newer_choice
         opts.retries = self.retries.value()
         opts.server_hash = self.server_hash.isChecked()
         opts.mass_delete_percent = float(self.mass_pct.value())

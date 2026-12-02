@@ -188,9 +188,10 @@ BitTwin falls back to a normal verified copy. Moves appear in the preview and ca
 turned back into a copy with right-click. Update mode never moves (it never removes).
 
 **Conflicts.** If a file was changed on *both* sides since the last sync, it's marked
-**⚠ Conflict**. By default the newer file wins and the older one goes to the archive.
-You can change that per file (right-click) or turn it off in Settings so conflicts are
-skipped until you decide.
+**⚠ Conflict** and **skipped until you decide** (right-click → copy left or right). You can
+turn on *newer file wins* in Settings; the older version then goes to the archive. That
+option only works while the archive is on - without the archive a conflict could silently
+destroy one side's edit, so it is shown as off and ignored.
 
 ---
 
@@ -288,7 +289,7 @@ Open them from the **☰** menu at the top right.
 | Re-read the source after every copy | On | Catches failing drives and cables; costs one extra read |
 | SFTP: hash on the server | Off | Server computes SHA-256 instead of a read-back (needs shell access; see SFTP) |
 | Retries after a failed verification | 2 | |
-| Two-way: newer file wins conflicts | On | Turn off to skip conflicts until you decide |
+| Two-way: newer file wins conflicts | Off | Only possible with the archive on (see Conflicts) |
 | Ask twice before removing more than | 30 % / 1,000 files | Mass-deletion guard (see Quick start) |
 | Exclude patterns | `.Trash-*`, `lost+found`, … | One per line. Matches names or paths (`*.tmp`, `node_modules`, `cache/*`) |
 | Theme | Follow system | Light / Dark / System |

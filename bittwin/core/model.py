@@ -162,8 +162,11 @@ class Options:
     # How many times a file is re-copied after a verification failure.
     retries: int = 2
     excludes: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
-    # Two-way conflicts are pre-resolved in favour of the newer file.
-    conflict_newer_wins: bool = True
+    # Two-way conflicts (changed on both sides) are pre-resolved in favour of
+    # the newer file. Off by default: a conflict is exactly the case where
+    # BitTwin can't know which edit matters, and "newer" relies on clocks.
+    # Never applies with the archive off (see newer_wins_effective).
+    conflict_newer_wins: bool = False
     # Mass-deletion guard: a sync that removes more than this share of a
     # side's files (and at least mass_delete_min of them), or more than
     # mass_delete_count files, needs a second confirmation.
@@ -177,6 +180,13 @@ class Options:
     # (sha256sum, with O_DIRECT where possible) instead of reading files back.
     # Off by default: it means trusting the server's answer. See SECURITY.md.
     server_hash: bool = False
+
+
+def newer_wins_effective(opts: "Options") -> bool:
+    """Newer-wins may only resolve conflicts while the archive keeps the
+    other version; with the archive off a conflict would silently destroy
+    one side's edit."""
+    return bool(opts.conflict_newer_wins and opts.archive)
 
 
 @dataclass

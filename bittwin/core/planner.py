@@ -7,7 +7,7 @@ from typing import Callable, Optional
 
 from .fscaps import name_problem, reserved_name
 from .model import (Action, Cancelled, CompareMethod, Direction, Entry, FSCaps, Options,
-                    PlanItem, Status, SyncMode)
+                    PlanItem, Status, SyncMode, newer_wins_effective)
 
 Baseline = dict[str, dict]
 
@@ -315,13 +315,15 @@ class Planner:
 
     def _conflict(self, rel, l, r, status, note) -> PlanItem:
         action = Action.SKIP
-        if self.opts.conflict_newer_wins:
+        if newer_wins_effective(self.opts):
             if status == Status.LEFT_NEWER:
                 action = Action.COPY_LTR
             elif status == Status.RIGHT_NEWER:
                 action = Action.COPY_RTL
         if action == Action.SKIP:
             note += " - choose which side to keep"
+            if self.opts.conflict_newer_wins and not self.opts.archive:
+                note += " (newer-wins is off while the archive is off)"
         else:
             note += " - newer file wins"
         return PlanItem(rel, l, r, Status.CONFLICT, action, note=note)

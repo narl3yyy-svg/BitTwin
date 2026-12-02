@@ -28,7 +28,9 @@ def load_options(s=None) -> Options:
     o.time_tolerance = float(s.value("time_tolerance", o.time_tolerance))
     o.archive = s.value("archive", o.archive, type=bool)
     o.reverify_source = s.value("reverify_source", o.reverify_source, type=bool)
-    o.conflict_newer_wins = s.value("conflict_newer_wins", o.conflict_newer_wins, type=bool)
+    # New key in 1.3: the default changed to off, and BitTwin 1.2 stored the
+    # old default (on) for everyone, so the old key is deliberately ignored.
+    o.conflict_newer_wins = s.value("conflicts_newer_wins", o.conflict_newer_wins, type=bool)
     o.retries = int(s.value("retries", o.retries))
     o.server_hash = s.value("server_hash", o.server_hash, type=bool)
     o.mass_delete_percent = float(s.value("mass_delete_percent", o.mass_delete_percent))
@@ -49,7 +51,7 @@ def save_options(s, o: Options) -> None:
     s.setValue("time_tolerance", o.time_tolerance)
     s.setValue("archive", o.archive)
     s.setValue("reverify_source", o.reverify_source)
-    s.setValue("conflict_newer_wins", o.conflict_newer_wins)
+    s.setValue("conflicts_newer_wins", o.conflict_newer_wins)
     s.setValue("retries", o.retries)
     s.setValue("server_hash", o.server_hash)
     s.setValue("mass_delete_percent", o.mass_delete_percent)

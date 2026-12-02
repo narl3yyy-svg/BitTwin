@@ -223,14 +223,20 @@ class TwoWayTests(Base):
         self.assertEqual(readb(os.path.join(self.R, "shared.txt")), b"v2 from left")
         self.assertFalse(os.path.exists(os.path.join(self.L, "left-new.txt")))
 
-        # conflict: both sides edited - newer wins, older is archived
+        # conflict: both sides edited - skipped by default; with newer-wins on
+        # (and the archive on) the newer wins and the older is archived
         write(self.L, "shared.txt", b"left edit", old + 200)
         write(self.R, "shared.txt", b"right edit (newer)", old + 300)
         items = self.plan(mode=SyncMode.TWO_WAY)
         c = [i for i in items if i.rel == "shared.txt"][0]
-        self.assertEqual(c.status, Status.CONFLICT)
+        self.assertEqual((c.status, c.action), (Status.CONFLICT, Action.SKIP))
+        c = [i for i in self.plan(mode=SyncMode.TWO_WAY, conflict_newer_wins=True, archive=False)
+             if i.rel == "shared.txt"][0]
+        self.assertEqual(c.action, Action.SKIP)          # never without the archive
+        c = [i for i in self.plan(mode=SyncMode.TWO_WAY, conflict_newer_wins=True)
+             if i.rel == "shared.txt"][0]
         self.assertEqual(c.action, Action.COPY_RTL)
-        self.run_sync(mode=SyncMode.TWO_WAY)
+        self.run_sync(mode=SyncMode.TWO_WAY, conflict_newer_wins=True)
         self.assertEqual(readb(os.path.join(self.L, "shared.txt")),
                          b"right edit (newer)")
 

@@ -72,6 +72,22 @@ class GuiTests(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+    def test_newer_wins_forced_off_without_archive(self):
+        from bittwin.core.model import Options
+        from bittwin.gui.dialogs import SettingsDialog
+        self.assertFalse(Options().conflict_newer_wins)       # default is off
+        dlg = SettingsDialog(Options(conflict_newer_wins=True, archive=False), "system")
+        self.assertFalse(dlg.newer.isEnabled())
+        self.assertFalse(dlg.newer.isChecked())
+        dlg.archive.setChecked(True)                           # the user's choice returns
+        self.assertTrue(dlg.newer.isEnabled() and dlg.newer.isChecked())
+        dlg.archive.setChecked(False)
+        o = Options()
+        dlg.apply_to(o)
+        self.assertTrue(o.conflict_newer_wins)                 # kept, but not effective
+        from bittwin.core.model import newer_wins_effective
+        self.assertFalse(newer_wins_effective(o))
+
     def _wait(self, win):
         deadline = time.time() + 30
         while win.worker is not None and time.time() < deadline:
