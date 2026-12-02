@@ -569,7 +569,7 @@ class SFTPFS:
                     # Ask the server to fsync (OpenSSH extension). The server
                     # answers in order, so waiting for this reply also collects
                     # the acknowledgements of every pipelined write before it.
-                    sftp_compat.extended(self.sftp, "fsync@openssh.com", f.handle)
+                    sftp_compat.fsync(self.sftp, f)
                 except IOError as exc:
                     if not sftp_compat.is_unsupported(self.sftp, exc, "fsync@openssh.com"):
                         raise

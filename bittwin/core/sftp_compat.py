@@ -19,7 +19,7 @@ from paramiko.sftp import (CMD_EXTENDED, CMD_EXTENDED_REPLY, CMD_SETSTAT, CMD_VE
                            SFTP_FAILURE, SFTP_OP_UNSUPPORTED)
 
 __all__ = ["CompatSFTPClient", "open_sftp", "status_code", "is_unsupported",
-           "has_extension", "extended", "wait_for_writes", "setstat",
+           "has_extension", "extended", "wait_for_writes", "setstat", "fsync",
            "SFTP_FAILURE", "SFTP_OP_UNSUPPORTED"]
 
 
@@ -128,6 +128,14 @@ def extended(sftp, name: str, *args):
     Uses the private SFTPClient._request (present in Paramiko 2.x - 4.x)."""
     t, msg = sftp._request(CMD_EXTENDED, name, *args)
     return msg if t == CMD_EXTENDED_REPLY else None
+
+
+def fsync(sftp, f) -> None:
+    """Ask the server to fsync an open file (fsync@openssh.com). Raises
+    IOError like any request; callers decide whether "unsupported" is OK.
+    SFTPFile.handle is the protocol handle (an attribute Paramiko sets in
+    2.x - 4.x but does not document)."""
+    extended(sftp, "fsync@openssh.com", f.handle)
 
 
 def wait_for_writes(sftp, f) -> None:

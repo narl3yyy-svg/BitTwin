@@ -30,6 +30,15 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates \
             python3 python3-pyqt6 python3-paramiko python3-keyring "$SVG" openssh-client
       - uses: actions/checkout@v4
+      - name: Versions under test
+        run: |
+          python3 --version
+          python3 -c 'import paramiko; print("Paramiko", paramiko.__version__)'
+          python3 -c 'from PyQt6.QtCore import QT_VERSION_STR; print("Qt", QT_VERSION_STR)'
+      - name: Paramiko compatibility layer (the only private-API user)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m unittest tests.test_sftp_compat -v
       - name: Run the test suite (engine, SFTP, security, headless GUI)
         env:
           QT_QPA_PLATFORM: offscreen
