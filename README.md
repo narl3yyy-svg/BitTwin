@@ -74,7 +74,7 @@ cd BitTwin
 `run.sh` and `install.sh` offer to `apt install` missing packages and run the self-test suite
 first (real copies, simulated corruption, a real SFTP server).
 
-**`.deb` package:** each release has a `bittwin_<version>_all.deb`, or build one with
+**`.deb` package:** each release has a signed `bittwin_<version>_all.deb`, or build one with
 `tools/build-deb.sh` (needs only `dpkg-deb`), then `sudo apt install ./dist/bittwin_*_all.deb`.
 It installs to `/usr` and pulls in the Ubuntu packages below. (No Flatpak: it would have to
 bundle Paramiko and PyQt6 from outside Ubuntu.)

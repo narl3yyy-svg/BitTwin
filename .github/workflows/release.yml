@@ -1,8 +1,11 @@
 name: Release package
 
-# When a GitHub release is published, build the .deb from that tag and
-# attach it to the release. Signing SHA256SUMS stays on the maintainer's
-# machine (tools/make-release.sh); CI never holds a signing key.
+# When a GitHub release is published, check that it carries the .deb.
+# The maintainer builds and signs every release file on their own machine
+# (tools/make-release.sh: SHA256SUMS + SHA256SUMS.minisig); CI never holds a
+# signing key. CI only attaches its own .deb build if none was uploaded -
+# it never replaces an uploaded file, which would no longer match the
+# signed SHA256SUMS.
 on:
   release:
     types: [published]
@@ -15,19 +18,23 @@ jobs:
     runs-on: ubuntu-latest
     container: ubuntu:24.04
     permissions:
-      contents: write   # only to upload the .deb to this release
+      contents: write   # only to attach a missing .deb to this release
     steps:
       - name: Tools
         env:
           DEBIAN_FRONTEND: noninteractive
         run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 gh
       - uses: actions/checkout@v4
-      - name: Build
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tools/build-deb.sh dist
-      - name: Attach to the release
+      - name: Attach the .deb only if the release has none
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/*.deb --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -q '_all\.deb$'; then
+            echo "The release already has a .deb (signed via SHA256SUMS) - leaving it as it is."
+            exit 0
+          fi
+          tools/build-deb.sh dist
+          gh release upload "$TAG" dist/*.deb --repo "$GITHUB_REPOSITORY"
