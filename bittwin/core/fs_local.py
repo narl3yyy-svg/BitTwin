@@ -9,7 +9,7 @@ import os
 import stat
 from typing import BinaryIO, Callable, Optional
 
-from .model import Cancelled, Entry, TEMP_SUFFIX, UnsafePath
+from .model import Cancelled, Entry, LinkUnsupported, TEMP_SUFFIX, UnsafePath
 
 CHUNK = 1024 * 1024  # 1 MiB
 
@@ -61,6 +61,12 @@ def drop_cache(fd: int) -> None:
         os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
     except (AttributeError, OSError):
         pass
+
+
+# errno values meaning "this filesystem cannot hard-link" (vfat/exfat give
+# EPERM, some FUSE/NTFS drivers ENOTSUP/EOPNOTSUPP, EXDEV across mounts,
+# EMLINK when the link count is exhausted).
+_NO_LINK_ERRNOS = {errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK}
 
 
 class LocalFS:
@@ -235,6 +241,21 @@ class LocalFS:
         dst = self._p(dst_rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         os.replace(self._p(src_rel), dst)
+
+    def link(self, src_rel: str, dst_rel: str) -> None:
+        """Hard-link src to the new name dst (creating dst's parent folders).
+        Raises LinkUnsupported where the filesystem has no hard links."""
+        self._guard(src_rel)
+        self._guard(dst_rel)
+        dst = self._p(dst_rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try:
+            os.link(self._p(src_rel), dst, follow_symlinks=False)
+        except OSError as exc:
+            if exc.errno in _NO_LINK_ERRNOS:
+                raise LinkUnsupported(str(exc)) from exc
+            raise
+        self._fsync_dir(os.path.dirname(dst))
 
     def _fsync_dir(self, path: str) -> None:
         try:

@@ -17,7 +17,7 @@ import paramiko
 from . import sftp_compat
 from .fs_local import (CHUNK, ancestors, is_excluded, is_safe_name, join_rel, temp_name_for,
                        validate_rel)
-from .model import TEMP_SUFFIX, Cancelled, Entry, UnsafePath
+from .model import TEMP_SUFFIX, Cancelled, Entry, LinkUnsupported, UnsafePath
 
 ProgressCB = Optional[Callable[[int], None]]
 CancelCB = Optional[Callable[[], bool]]
@@ -428,6 +428,23 @@ class SFTPFS:
         dst = self._p(dst_rel)
         self._makedirs(posixpath.dirname(dst))
         self.replace(src_rel, dst_rel)
+
+    def link(self, src_rel: str, dst_rel: str) -> None:
+        """Hard-link on the server (hardlink@openssh.com). Raises
+        LinkUnsupported if the server does not offer it."""
+        self._guard(src_rel)
+        self._guard(dst_rel)
+        name = "hardlink@openssh.com"
+        if sftp_compat.has_extension(self.sftp, name) is False:
+            raise LinkUnsupported("The server does not support hard links")
+        dst = self._p(dst_rel)
+        self._makedirs(posixpath.dirname(dst))
+        try:
+            sftp_compat.extended(self.sftp, name, self._p(src_rel), dst)
+        except IOError as exc:
+            if sftp_compat.is_unsupported(self.sftp, exc, name):
+                raise LinkUnsupported("The server does not support hard links") from exc
+            raise
 
     def mkdir(self, rel: str) -> None:
         self._guard(rel + "/x")

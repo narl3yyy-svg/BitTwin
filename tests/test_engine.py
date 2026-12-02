@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -21,7 +22,7 @@ os.environ["XDG_CONFIG_HOME"] = _STATE
 from bittwin.core import session  # noqa: E402
 from bittwin.core.fs_local import LocalFS  # noqa: E402
 from bittwin.core.model import (ARCHIVE_DIR, TEMP_SUFFIX, Action, CompareMethod,  # noqa: E402
-                                Direction, Options, Status, SyncMode)
+                                Direction, LinkUnsupported, Options, Status, SyncMode)
 
 
 def sha(path):
@@ -323,6 +324,86 @@ class SafetyTests(Base):
             text = f.read()
         self.assertIn(hashlib.sha256(b"abc").hexdigest(), text)
         self.assertIn("VERIFIED", text)
+
+
+def archived_files(root):
+    return [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(root, ARCHIVE_DIR))
+            for f in fs if not f.endswith(TEMP_SUFFIX)]
+
+
+class AtomicArchiveTests(Base):
+    """With the archive on, the destination path must hold the old or the new
+    file at every moment - a crash between archiving and renaming used to
+    leave nothing there."""
+
+    def _crash_on_final_rename(self, extra_patch=None):
+        write(self.L, "doc.txt", b"new version", time.time())
+        write(self.R, "doc.txt", b"old version", time.time() - 500)
+        orig = LocalFS.replace
+
+        def crash(self_, src_rel, dst_rel):
+            if dst_rel == "doc.txt":
+                raise RuntimeError("simulated crash before the rename")
+            return orig(self_, src_rel, dst_rel)
+
+        with mock.patch.object(LocalFS, "replace", crash):
+            if extra_patch:
+                with extra_patch:
+                    return self.run_sync(mode=SyncMode.MIRROR, archive=True)
+            return self.run_sync(mode=SyncMode.MIRROR, archive=True)
+
+    def test_crash_after_archiving_keeps_destination(self):
+        _, s = self._crash_on_final_rename()
+        self.assertEqual(s.failed, 1)
+        self.assertEqual(readb(os.path.join(self.R, "doc.txt")), b"old version")
+
+    def test_crash_without_hard_links_keeps_destination(self):
+        def no_links(self_, a, b):
+            raise LinkUnsupported("simulated exFAT")
+        _, s = self._crash_on_final_rename(mock.patch.object(LocalFS, "link", no_links))
+        self.assertEqual(s.failed, 1)
+        self.assertEqual(readb(os.path.join(self.R, "doc.txt")), b"old version")
+
+    def test_archive_by_hard_link(self):
+        write(self.L, "doc.txt", b"new version", time.time())
+        write(self.R, "doc.txt", b"old version", time.time() - 500)
+        inode = os.stat(os.path.join(self.R, "doc.txt")).st_ino
+        _, s = self.run_sync(mode=SyncMode.MIRROR)
+        self.assertEqual(s.failed, 0, s.errors)
+        arch = archived_files(self.R)
+        self.assertEqual(len(arch), 1)
+        self.assertEqual(os.stat(arch[0]).st_ino, inode)
+        self.assertEqual(readb(arch[0]), b"old version")
+        self.assertEqual(readb(os.path.join(self.R, "doc.txt")), b"new version")
+
+    def test_archive_by_verified_copy_without_hard_links(self):
+        write(self.L, "d/doc.txt", b"new version", time.time())
+        write(self.R, "d/doc.txt", b"old version", time.time() - 500)
+        old_mtime = os.stat(os.path.join(self.R, "d/doc.txt")).st_mtime
+
+        def eperm(self_, a, b):
+            raise LinkUnsupported("simulated FAT")
+        with mock.patch.object(LocalFS, "link", eperm):
+            _, s = self.run_sync(mode=SyncMode.MIRROR)
+        self.assertEqual(s.failed, 0, s.errors)
+        arch = archived_files(self.R)
+        self.assertEqual(len(arch), 1)
+        self.assertTrue(arch[0].endswith("/d/doc.txt"))
+        self.assertEqual(readb(arch[0]), b"old version")
+        self.assertAlmostEqual(os.stat(arch[0]).st_mtime, old_mtime, delta=1)
+        self.assertEqual(readb(os.path.join(self.R, "d/doc.txt")), b"new version")
+
+    def test_link_errno_maps_to_unsupported(self):
+        import errno as _errno
+        write(self.R, "a.txt", b"x")
+        fs = LocalFS(self.R)
+        with mock.patch("os.link", side_effect=OSError(_errno.EPERM, "Operation not permitted")):
+            with self.assertRaises(LinkUnsupported):
+                fs.link("a.txt", "b.txt")
+        with mock.patch("os.link", side_effect=OSError(_errno.EIO, "I/O error")):
+            with self.assertRaises(OSError) as cm:
+                fs.link("a.txt", "b.txt")
+            self.assertNotIsInstance(cm.exception, LinkUnsupported)
 
 
 if __name__ == "__main__":

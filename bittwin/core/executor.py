@@ -12,6 +12,9 @@ Every file copy follows the same procedure:
    source itself read back consistently.
 5. Only then is the old destination archived (or replaced) and the temp file
    atomically renamed into place. A half-written file never replaces a good one.
+   The archive keeps the old version via a hard link (or, where the
+   filesystem has none, a verified copy), so the destination path holds
+   either the old or the new file at every moment, even across a crash.
 
 If any check fails the temp file is discarded and the copy is retried.
 """
@@ -24,8 +27,8 @@ from typing import Callable, Optional
 
 from .fs_local import CHUNK
 from .log import RunLog
-from .model import (ARCHIVE_DIR, Action, Cancelled, Entry, Options, PlanItem,
-                    Summary, SyncError, UnsafePath, VerificationError)
+from .model import (ARCHIVE_DIR, Action, Cancelled, Entry, LinkUnsupported, Options,
+                    PlanItem, Summary, SyncError, UnsafePath, VerificationError)
 
 
 def _write_all(f, buf) -> None:
@@ -162,6 +165,65 @@ class Executor:
             self._remove_tree(fs, rel)
         else:
             fs.remove(rel)
+
+    def _keep_in_archive(self, side: str, rel: str) -> None:
+        """Put the current file at rel into the archive while leaving rel in
+        place, so the atomic rename that follows never leaves rel missing.
+
+        Order of preference: hard link (instant, no extra space); verified copy
+        (FAT/exFAT/NTFS, SFTP servers without hardlink@openssh.com); and as a
+        last resort, when even the copy fails (e.g. no space for it), the old
+        move-then-rename, which has a short window without a file at rel."""
+        fs = self.fs[side]
+        arch = self._archive_rel(rel)
+        if fs.stat(arch) is not None:
+            return  # archived by an earlier attempt of this run; rel is unchanged
+        try:
+            fs.link(rel, arch)
+            how = "hard link"
+        except LinkUnsupported:
+            try:
+                self._copy_within(fs, rel, arch)
+                how = "verified copy"
+            except Cancelled:
+                raise
+            except Exception as exc:
+                fs.move(rel, arch)
+                how = f"moved - archive copy failed: {exc}"
+        self._log("ARCHIVED", side, rel, "->", arch, f"({how})")
+
+    def _copy_within(self, fs, rel: str, dst_rel: str) -> None:
+        """Verified copy of a file to another path on the same side."""
+        st = fs.stat(rel)
+        if st is None or st.is_dir or st.is_link:
+            raise SyncError(f"Cannot copy '{rel}' into the archive")
+        parent = _parent(dst_rel)
+        if parent:
+            fs.mkdir(parent)
+        tmp, out = fs.create_temp(dst_rel)
+        ok = False
+        try:
+            h = hashlib.sha256()
+            try:
+                with fs.open_read(rel) as inp:
+                    while True:
+                        self._check_cancel()
+                        buf = inp.read(CHUNK)
+                        if not buf:
+                            break
+                        h.update(buf)
+                        _write_all(out, buf)
+            finally:
+                fs.finish_temp(out)
+            again, _ = fs.hash_file(tmp, uncached=True, cancel=self.cancel)
+            if again != h.hexdigest():
+                raise VerificationError("Archive copy did not read back identically")
+            fs.set_attrs(tmp, st.mtime, st.mode)
+            fs.replace(tmp, dst_rel)
+            ok = True
+        finally:
+            if not ok:
+                fs.remove_temp(tmp)
 
     def _remove_tree(self, fs, rel: str) -> None:
         entries = fs.scan([], start=rel)
@@ -305,8 +367,10 @@ class Executor:
             # 5. attributes, archive old version, atomic rename
             dfs.set_attrs(tmp, entry.mtime, entry.mode)
             existing = dfs.stat(rel)
-            if existing is not None and (existing.is_dir or self.opts.archive):
-                self._discard(dst, rel)
+            if existing is not None and existing.is_dir:
+                self._discard(dst, rel)          # a folder cannot be replaced atomically
+            elif existing is not None and self.opts.archive:
+                self._keep_in_archive(dst, rel)  # rel stays in place
             dfs.replace(tmp, rel)
             ok = True
         finally:

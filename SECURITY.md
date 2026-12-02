@@ -43,7 +43,13 @@ For example:
   are rejected, every path is validated, symbolic links are never followed, and BitTwin
   refuses to write through a folder that is a symbolic link.
 - **Verified writes.** Each copy goes to a temp file, is `fsync`ed, read back and
-  SHA-256-checked, then atomically renamed into place.
+  SHA-256-checked, then atomically renamed into place. With the archive on, the old
+  version is hard-linked (or, without hard-link support, copied and verified) into the
+  archive first, so the path is never empty. Only if even that copy fails (for example
+  the drive is full) does BitTwin fall back to moving the old file first, which leaves
+  a short window without a file at that path; the log says when this happened.
+  On SFTP servers without `posix-rename`, BitTwin renames the old file aside, renames
+  the new one in, then removes the aside file - it never deletes the old file first.
 - **SFTP host keys** are confirmed on first contact. A changed key blocks the connection.
 - **Secrets stay in memory** unless the user ticks *Save passphrase*. Saved secrets go
   only to the desktop's encrypted password store (KDE Wallet / GNOME Keyring via

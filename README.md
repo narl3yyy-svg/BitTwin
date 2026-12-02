@@ -36,7 +36,10 @@ through the same checks before it's allowed to replace anything:**
 4. *(on by default)* The **source is read a second time**, also bypassing the cache,
    to catch failing drives and flaky USB cables that return different data on each read.
 5. Only then is the file's date and permissions applied and the temp file
-   **atomically renamed** into place.
+   **atomically renamed** into place. If the archive is on, the old version is kept
+   in the archive with a hard link (or a verified copy where the drive or server has
+   no hard links) *before* the rename, so the file's path always holds either the old
+   or the new version, even if the power fails at that moment.
 
 If any check fails, the temp file is thrown away and the copy is retried. If it keeps
 failing, the existing destination file is **left untouched** and the problem is reported.
@@ -58,7 +61,7 @@ telemetry. It only does something when you press a button.
 | **SFTP support** | Sync with a remote server or cloud drive over SSH using your **private key file + passphrase** (or a password) |
 | **Preview before sync** | Compare first and see every planned copy, removal and conflict. Right-click any row to change what happens |
 | **Bit-for-bit verify** | The **Verify bit for bit** button hashes both sides and proves they're identical |
-| **Safety archive** | Replaced and removed files are moved to `.bittwin-archive/<date>/`, not deleted |
+| **Safety archive** | Replaced and removed files are kept in `.bittwin-archive/<date>/`, not deleted |
 | **Conflict detection** | Two-way mode remembers the last sync and flags files changed on *both* sides |
 | **Logs** | Every run writes a log with each copied file's verified SHA-256 |
 | **Native look** | Qt 6, Breeze icons, follows your light/dark theme |

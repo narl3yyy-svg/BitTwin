@@ -162,5 +162,10 @@ class UnsafePath(SyncError):
     """A path that could escape the chosen folder (bad name or symlinked folder)."""
 
 
+class LinkUnsupported(SyncError):
+    """The filesystem / server cannot make hard links (FAT, exFAT, NTFS, or an
+    SFTP server without hardlink@openssh.com)."""
+
+
 class Cancelled(Exception):
     pass
