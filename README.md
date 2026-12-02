@@ -113,6 +113,21 @@ The installer runs the self-tests first, then adds:
 - a `bittwin` command in `~/.local/bin`
 - **BitTwin** in your application menu (*Utilities*), with its icon
 
+### `.deb` package: install system-wide
+
+Each GitHub release has a `bittwin_<version>_all.deb` (built by CI from the release tag),
+or build one yourself with `tools/build-deb.sh` (only needs `dpkg-deb`, which every
+Ubuntu has):
+
+```bash
+tools/build-deb.sh                                   # -> dist/bittwin_<version>_all.deb
+sudo apt install ./dist/bittwin_<version>_all.deb    # pulls the Ubuntu packages below
+```
+
+It installs to `/usr` (`/usr/bin/bittwin`, the menu entry and icon) and depends only on
+Ubuntu packages. `run.sh` and `install.sh` keep working as before. (There is no Flatpak:
+a Flatpak would have to bundle Paramiko and PyQt6 from outside Ubuntu's packages.)
+
 <details>
 <summary><b>Dependencies</b> (installed automatically if missing)</summary>
 

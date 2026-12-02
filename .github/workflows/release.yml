@@ -1,0 +1,33 @@
+name: Release package
+
+# When a GitHub release is published, build the .deb from that tag and
+# attach it to the release. Signing SHA256SUMS stays on the maintainer's
+# machine (tools/make-release.sh); CI never holds a signing key.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    permissions:
+      contents: write   # only to upload the .deb to this release
+    steps:
+      - name: Tools
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3 gh
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/build-deb.sh dist
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.deb --repo "$GITHUB_REPOSITORY" --clobber

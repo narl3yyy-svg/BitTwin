@@ -147,6 +147,10 @@ class CliTests(Base):
                            capture_output=True, text=True, env=env, timeout=60)
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertIn("a.txt", p.stdout)
+        p = subprocess.run([sys.executable, "-m", "bittwin", "--version"], capture_output=True,
+                           text=True, env=env, timeout=60)   # never opens the window
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("BitTwin", p.stdout)
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("QT_QPA_PLATFORM", None)

@@ -54,9 +54,7 @@ class CliError(Exception):
 
 
 def wants_cli(argv: list[str]) -> bool:
-    if argv and argv[0] in COMMANDS:
-        return True
-    if argv and argv[0] in ("-h", "--help") and not _have_display():
+    if argv and argv[0] in COMMANDS + ("--version", "-h", "--help"):
         return True
     return not _have_display()
 
