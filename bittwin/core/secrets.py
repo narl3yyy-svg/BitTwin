@@ -1,6 +1,6 @@
 """Optional storage of SFTP passphrases/passwords in the desktop's password store.
 
-On Kubuntu this is KDE Wallet; on GNOME it is GNOME Keyring (both via the
+The system keyring: KDE Wallet on Kubuntu, GNOME Keyring on GNOME (both via the
 `keyring` library, package python3-keyring). Secrets are stored encrypted by the
 desktop - BitTwin itself never writes them to disk. If no secure store is
 available, saving is simply not offered. There is deliberately no plain-text
@@ -45,10 +45,10 @@ def backend_name() -> str:
         return ""
     name = type(b).__module__.lower()
     if "kwallet" in name:
-        return "KDE Wallet"
+        return "the system keyring (KDE Wallet)"
     if "secretservice" in name or "libsecret" in name:
-        return "your system keyring"
-    return getattr(b, "name", "your system keyring")
+        return "the system keyring (GNOME Keyring / Secret Service)"
+    return "the system keyring"
 
 
 def account_for(cfg) -> str:

@@ -81,7 +81,7 @@ class SFTPConfig:
     passphrase: str = ""        # unlocks the private key; never written by BitTwin
     password: str = ""          # only for auth == "password"; never written by BitTwin
     remote_path: str = "/"
-    remember_secret: bool = False  # passphrase/password kept in KDE Wallet / keyring
+    remember_secret: bool = False  # passphrase/password kept in the system keyring
 
     @property
     def label(self) -> str:

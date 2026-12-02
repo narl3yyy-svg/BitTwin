@@ -144,8 +144,9 @@ class SFTPDialog(QDialog):
         self.save_secret = QCheckBox()
         if not self._store:
             self.save_secret.setEnabled(False)
-            self.save_secret.setToolTip("Needs KDE Wallet or GNOME Keyring and the python3-keyring "
-                                        "package. BitTwin never saves secrets as plain text.")
+            self.save_secret.setToolTip("Needs a system keyring (KDE Wallet or GNOME Keyring) and "
+                                        "the python3-keyring package. BitTwin never saves "
+                                        "secrets as plain text.")
         form.addRow("", self.save_secret)
 
         self.remote = QLineEdit("/")
@@ -201,9 +202,11 @@ class SFTPDialog(QDialog):
         self.password.setEnabled(not key)
         what = "passphrase" if key else "password"
         if self._store:
-            self.save_secret.setText(f"Save {what} in {self._store} (encrypted)")
+            self.save_secret.setText(f"Save {what} in {self._store}, encrypted")
+            self.save_secret.setToolTip(f"Stored encrypted in {self._store}, never in "
+                                        "BitTwin's own files.")
         else:
-            self.save_secret.setText(f"Save {what} (no system password store found)")
+            self.save_secret.setText(f"Save {what} (no system keyring found)")
 
     def _fill(self, d: dict):
         self.host.setText(d.get("host", ""))
