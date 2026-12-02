@@ -29,8 +29,9 @@ from typing import Callable, Optional
 
 from .fs_local import CHUNK
 from .log import RunLog
-from .model import (ARCHIVE_DIR, Action, Cancelled, Entry, LinkUnsupported, Options,
-                    PlanItem, Summary, SyncError, UnsafePath, VerificationError)
+from .model import (ARCHIVE_DIR, Action, Cancelled, Direction, Entry, LinkUnsupported,
+                    Options, PlanItem, Summary, SyncError, SyncMode, UnsafePath,
+                    VerificationError)
 
 
 def _write_all(f, buf) -> None:
@@ -49,6 +50,12 @@ PARALLEL_BELOW = 1024 * 1024
 
 def _parent(rel: str) -> str:
     return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _parents(rel: str):
+    while "/" in rel:
+        rel = rel.rsplit("/", 1)[0]
+        yield rel
 
 
 class Executor:
@@ -145,11 +152,53 @@ class Executor:
                     continue
                 for it in group:
                     self._one(it, s, fn)
+            self._phase = "Setting folder dates"
+            self._fix_dir_times(items)
         except Cancelled:
             s.cancelled = True
             self._log("CANCELLED", "by user")
         self._emit(force=True)
         return s
+
+    def _fix_dir_times(self, items: list[PlanItem]) -> None:
+        """Give target folders the source folders' modification times, once
+        every file is in place (writing into a folder changes its time), the
+        deepest folders first. Folder times are never compared, so this can't
+        make folders show up as different. Two-way: only folders created by
+        this run (an existing folder pair has no "source" side). Only folders
+        whose content changed or whose time differs are touched."""
+        touched = {"L": set(), "R": set()}
+        for it in items:
+            if not it.done or it.error or it.action in (Action.NONE, Action.SKIP):
+                continue
+            _, dst = self._sides(it.action)
+            for rel in (it.rel, it.move_from):
+                if rel:
+                    touched[dst].update(_parents(rel))
+            if it.is_dir:
+                touched[dst].add(it.rel)
+        if self.opts.mode == SyncMode.TWO_WAY:
+            todo = [(it, *self._sides(it.action)) for it in items
+                    if it.action in (Action.MKDIR_LEFT, Action.MKDIR_RIGHT) and it.done]
+        else:
+            src, dst = ("L", "R") if self.opts.direction == Direction.LEFT_TO_RIGHT else ("R", "L")
+            mk = Action.MKDIR_RIGHT if dst == "R" else Action.MKDIR_LEFT
+            todo = [(it, src, dst) for it in items if it.is_dir and not it.error
+                    and it.action in (Action.NONE, mk)]
+        todo.sort(key=lambda t: t[0].rel.count("/"), reverse=True)
+        for it, src, dst in todo:
+            src_e = it.left if src == "L" else it.right
+            dst_e = it.right if dst == "R" else it.left
+            if src_e is None or not src_e.is_dir or src_e.is_link:
+                continue
+            if (it.rel not in touched[dst] and dst_e is not None and dst_e.is_dir
+                    and abs(dst_e.mtime - src_e.mtime) <= 1.0):
+                continue
+            self._check_cancel()
+            try:
+                self.fs[dst].set_dir_mtime(it.rel, src_e.mtime)
+            except Exception as exc:  # folder times are cosmetic: log, don't fail
+                self._log("NOTE", dst, it.rel, f"folder time not set: {exc}")
 
     def _one(self, it: PlanItem, s: Summary, fn) -> None:
         self._check_cancel()

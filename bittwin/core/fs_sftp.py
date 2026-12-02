@@ -582,6 +582,14 @@ class SFTPFS:
         self._guard(rel)
         sftp_compat.setstat(self.sftp, self._p(rel), mode, int(mtime))  # one round trip
 
+    def set_dir_mtime(self, rel: str, mtime: float) -> None:
+        self._guard(rel + "/x")
+        path = self._p(rel)
+        a = self.sftp.lstat(path)
+        if not stat.S_ISDIR(a.st_mode or 0):
+            raise UnsafePath(f"Not a folder: {rel}")
+        self.sftp.utime(path, (int(mtime), int(mtime)))
+
     def replace(self, src_rel: str, dst_rel: str) -> None:
         """Atomically put src in place of dst (dst may or may not exist)."""
         self._guard(src_rel)

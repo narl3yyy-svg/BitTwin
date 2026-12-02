@@ -60,19 +60,24 @@ class SFTPPerfTests(unittest.TestCase):
         return rig
 
     def test_round_trip_budget_for_a_new_file(self):
-        rig = self.rig(_Counting)
-        write(rig.L, "d/a.bin", os.urandom(5000), time.time() - 100)
-        os.makedirs(os.path.join(rig.R, "d"))
-        rfs, lfs = rig.open(), LocalFS(rig.L)
-        opts = Options(reverify_source=False)
-        items = session.compare(lfs, rfs, opts)
-        COUNT["n"] = 0
-        s = session.synchronize(lfs, rfs, opts, items)
-        self.assertEqual(s.failed, 0, s.errors)
+        def count(n):
+            rig = self.rig(_Counting)
+            for i in range(n):
+                write(rig.L, f"d/a{i}.bin", os.urandom(5000), time.time() - 100)
+            os.makedirs(os.path.join(rig.R, "d"))
+            rfs, lfs = rig.open(), LocalFS(rig.L)
+            opts = Options(reverify_source=False, parallel=1)
+            items = session.compare(lfs, rfs, opts)
+            COUNT["n"] = 0
+            s = session.synchronize(lfs, rfs, opts, items)
+            self.assertEqual(s.failed, 0, s.errors)
+            return COUNT["n"]
+        one, six = count(1), count(6)
         # Per file: open, write + fsync (pipelined), close, open, read, read
-        # (EOF), close, setstat, rename = 10; plus 2 lstats once per folder.
-        # BitTwin 1.2 sent 16 per file.
-        self.assertLessEqual(COUNT["n"], 12, COUNT["n"])
+        # (EOF), close, setstat, rename = 10. BitTwin 1.2 sent 16 per file.
+        self.assertLessEqual((six - one) / 5, 10, (one, six))
+        # Per folder: 2 lstats (parent checks) + lstat + utime for its date.
+        self.assertLessEqual(one - 10, 4, one)
 
     def test_parallel_small_files(self):
         rig = self.rig()

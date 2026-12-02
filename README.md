@@ -312,6 +312,9 @@ Nothing is ever sent anywhere except to the SFTP servers you connect to yourself
 - **Symbolic links** are listed but never followed or copied, so a link can't pull files from
   outside the folder into the sync.
 - **Empty folders** are synced. Special files (sockets, device nodes) are ignored.
+- **Folder dates** on the target are set to the source's after a run (Mirror and Update;
+  in Two-way for newly created folders), once every file is in place. Folder dates are
+  never compared, so they can't make a folder show up as different.
 - **USB sticks and Windows drives (FAT, exFAT, NTFS) and SMB shares** can't tell
   `Photo.JPG` from `photo.jpg`, and can't store names with `: ? " \ * < > |` or a trailing
   dot or space. BitTwin detects these drives and flags such files under **Needs
