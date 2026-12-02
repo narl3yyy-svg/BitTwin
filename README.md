@@ -231,6 +231,17 @@ Click **SFTP…** on either side:
   in a later **Verify bit for bit** (after the cache has been cleared, e.g. a reboot).
   Downloads to a local drive get the full check: the local copy is read back from the
   drive itself.
+- **Faster uploads of many small files.** Small files (under 1 MiB) are copied by six
+  workers at once, each on its own SFTP channel over the same connection, and each file
+  needs about 10 requests instead of 16. Mkdirs, copies, removals and folder removals
+  still happen in that order, and Cancel stops every worker within its current file.
+- **Optional: hash on the server** (Settings, off by default). If your account has shell
+  access, BitTwin can ask the server to compute each file's SHA-256 itself
+  (`sha256sum`, reading with `dd iflag=direct` to bypass the server's cache where its
+  filesystem allows) instead of reading the file back. That is much faster for big
+  files and checks the server's *disk*. The trade-off: **you trust the server's
+  answer**; a compromised server could report the expected hash for wrong data, which a
+  read-back would catch. Without a shell or `sha256sum` it falls back to reading back.
 
 ---
 
@@ -244,6 +255,7 @@ Open them from the **☰** menu at the top right.
 | Time tolerance | 2 s | FAT/exFAT drives and SFTP store coarse timestamps |
 | Keep replaced/removed files in `.bittwin-archive` | On | Recover anything a sync replaced or removed |
 | Re-read the source after every copy | On | Catches failing drives and cables; costs one extra read |
+| SFTP: hash on the server | Off | Server computes SHA-256 instead of a read-back (needs shell access; see SFTP) |
 | Retries after a failed verification | 2 | |
 | Two-way: newer file wins conflicts | On | Turn off to skip conflicts until you decide |
 | Ask twice before removing more than | 30 % / 1,000 files | Mass-deletion guard (see Quick start) |

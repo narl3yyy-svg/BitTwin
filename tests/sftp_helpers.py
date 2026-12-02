@@ -21,7 +21,8 @@ class RemoteRig:
     rig = RemoteRig(sftp_cls); rfs = rig.open(); ... rig.close()
     rig.L is the local folder, rig.R the folder served as /data."""
 
-    def __init__(self, sftp_cls=_SFTP, prefix="bittwin-rig-"):
+    def __init__(self, sftp_cls=_SFTP, prefix="bittwin-rig-", exec_mode=None,
+                 max_sessions=None):
         self.tmp = tempfile.mkdtemp(prefix=prefix)
         self.key = os.path.join(self.tmp, "k")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "pw", "-f", self.key],
@@ -32,7 +33,8 @@ class RemoteRig:
         os.makedirs(self.R)
         os.makedirs(self.L)
         self.server = TestSFTPServer(self.srv_root, load_private_key(self.key, "pw"),
-                                     sftp_cls=sftp_cls)
+                                     sftp_cls=sftp_cls, exec_mode=exec_mode,
+                                     max_sessions=max_sessions)
         self._open = []
 
     def cfg(self, path="/data"):

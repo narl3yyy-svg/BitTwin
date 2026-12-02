@@ -186,11 +186,11 @@ class LocalFS:
                      stat.S_IMODE(st.st_mode), is_link=stat.S_ISLNK(st.st_mode))
 
     # ------------------------------------------------------------ reading
-    def open_read(self, rel: str) -> BinaryIO:
+    def open_read(self, rel: str, size: Optional[int] = None) -> BinaryIO:
         return self._open_nofollow(rel)
 
     def hash_file(self, rel: str, uncached: bool = True, progress: ProgressCB = None,
-                  cancel: CancelCB = None) -> tuple[str, int]:
+                  cancel: CancelCB = None, size: Optional[int] = None) -> tuple[str, int]:
         """SHA-256 of a file read straight from the media. Returns (hex, size)."""
         h = hashlib.sha256()
         total = 0
@@ -249,6 +249,20 @@ class LocalFS:
         self._guard(dst_rel)
         os.replace(self._p(src_rel), self._p(dst_rel))
         self._fsync_dir(os.path.dirname(self._p(dst_rel)))
+
+    def replace_new(self, src_rel: str, dst_rel: str) -> None:
+        """Rename src to dst only if dst does not exist (FileExistsError)."""
+        self._guard(src_rel)
+        self._guard(dst_rel)
+        dst = self._p(dst_rel)
+        if os.path.lexists(dst):
+            raise FileExistsError(dst_rel)
+        os.replace(self._p(src_rel), dst)
+        self._fsync_dir(os.path.dirname(dst))
+
+    def entry_after_replace(self, rel: str, size: int, mtime: float,
+                            mode: Optional[int]) -> Optional[Entry]:
+        return None  # a local stat is cheap: let the caller check for real
 
     def move(self, src_rel: str, dst_rel: str) -> None:
         """Move within this filesystem, creating parent folders of dst."""

@@ -4,9 +4,12 @@ Used only by the test suite so the SFTP backend can be tested end-to-end
 without an external server. Accepts one public key.
 """
 
+import hashlib
 import os
+import shlex
 import socket
 import threading
+import time
 
 import logging
 
@@ -20,9 +23,64 @@ logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
 
 class _Server(paramiko.ServerInterface):
-    def __init__(self, allowed_key, username):
+    def __init__(self, allowed_key, username, root="/", exec_mode=None, max_sessions=None):
+        self.max_sessions = max_sessions   # like OpenSSH's MaxSessions
+        self.sessions = 0
         self.allowed_key = allowed_key
         self.username = username
+        self.root = root
+        # None: no shell (exec refused, like an sftp-only account)
+        # "direct": dd iflag=direct works; "plain": dd fails (no O_DIRECT);
+        # "lie": reports a wrong hash; "nosha": sha256sum missing
+        self.exec_mode = exec_mode
+        self.commands = []
+
+    def check_channel_exec_request(self, channel, command):
+        """Emulates only BitTwin's two hash commands - never runs a shell."""
+        if self.exec_mode is None:
+            return False
+        cmd = command.decode() if isinstance(command, bytes) else command
+        self.commands.append(cmd)
+        threading.Thread(target=self._answer, args=(channel, cmd), daemon=True).start()
+        return True
+
+    def _answer(self, channel, cmd):
+        # paramiko acknowledges the exec request only after this method's
+        # caller returns; answering (and closing) before that confuses the client.
+        time.sleep(0.05)
+        out, err, rc = b"", b"", 0
+        try:
+            toks = shlex.split(cmd.replace("{", " ").replace("}", " ").replace(";", " "))
+            if toks and toks[0] == "dd":
+                path = [t for t in toks if t.startswith("if=")][0][3:]
+                direct = True
+            elif toks[:2] == ["sha256sum", "--"]:
+                path, direct = toks[2], False
+            else:
+                raise ValueError("unexpected command")
+            real = os.path.join(self.root, path.lstrip("/"))
+            if self.exec_mode == "nosha":
+                err, rc = b"sh: 1: sha256sum: not found\n", 127
+            elif direct and self.exec_mode == "plain":
+                err = b"dd: failed to open: Invalid argument\nBITTWIN-DD-FAILED\n"
+                out = (hashlib.sha256(b"").hexdigest() + "  -\n0\n").encode()
+            else:
+                with open(real, "rb") as f:
+                    data = f.read()
+                digest = hashlib.sha256(data).hexdigest()
+                if self.exec_mode == "lie":
+                    digest = "0" * 64
+                out = (f"{digest}  {'-' if direct else path}\n{len(data)}\n").encode()
+        except Exception as exc:  # noqa: BLE001
+            err, rc = str(exc).encode() + b"\n", 2
+        try:
+            if out:
+                channel.sendall(out)
+            if err:
+                channel.sendall_stderr(err)
+            channel.send_exit_status(rc)
+        finally:
+            channel.close()
 
     def check_auth_publickey(self, username, key):
         if username == self.username and key == self.allowed_key:
@@ -33,8 +91,12 @@ class _Server(paramiko.ServerInterface):
         return "publickey"
 
     def check_channel_request(self, kind, chanid):
-        return paramiko.OPEN_SUCCEEDED if kind == "session" else \
-            paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        if kind != "session":
+            return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        if self.max_sessions is not None and self.sessions >= self.max_sessions:
+            return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        self.sessions += 1
+        return paramiko.OPEN_SUCCEEDED
 
 
 class _Handle(SFTPHandle):
@@ -219,8 +281,12 @@ class _SFTP(SFTPServerInterface):
 
 
 class TestSFTPServer:
-    def __init__(self, root, client_pubkey, username="tester", sftp_cls=None):
+    def __init__(self, root, client_pubkey, username="tester", sftp_cls=None, exec_mode=None,
+                 max_sessions=None):
         self.root = root
+        self.exec_mode = exec_mode
+        self.max_sessions = max_sessions
+        self.handlers = []
         self.sftp_cls = sftp_cls or _SFTP
         self.host_key = paramiko.RSAKey.generate(2048)
         self.client_pubkey = client_pubkey
@@ -253,7 +319,10 @@ class TestSFTPServer:
         t.set_subsystem_handler("sftp", _ExtSFTPServer, Bound)
         self._transports.append(t)
         try:
-            t.start_server(server=_Server(self.client_pubkey, self.username))
+            handler = _Server(self.client_pubkey, self.username, root, self.exec_mode,
+                              self.max_sessions)
+            self.handlers.append(handler)
+            t.start_server(server=handler)
         except (paramiko.SSHException, EOFError, OSError):
             t.close()  # client hung up (e.g. rejected our host key)
 

@@ -170,6 +170,13 @@ class Options:
     mass_delete_percent: float = 30.0
     mass_delete_count: int = 1000
     mass_delete_min: int = 10
+    # Small files (< 1 MiB) are copied by this many workers at once when one
+    # side is an SFTP server, each on its own SFTP channel.
+    parallel: int = 6
+    # Let SFTP servers with shell access compute SHA-256 themselves
+    # (sha256sum, with O_DIRECT where possible) instead of reading files back.
+    # Off by default: it means trusting the server's answer. See SECURITY.md.
+    server_hash: bool = False
 
 
 @dataclass

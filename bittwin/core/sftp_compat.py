@@ -15,11 +15,11 @@ import struct
 from typing import Optional
 
 import paramiko
-from paramiko.sftp import (CMD_EXTENDED, CMD_EXTENDED_REPLY, CMD_VERSION,
+from paramiko.sftp import (CMD_EXTENDED, CMD_EXTENDED_REPLY, CMD_SETSTAT, CMD_VERSION,
                            SFTP_FAILURE, SFTP_OP_UNSUPPORTED)
 
 __all__ = ["CompatSFTPClient", "open_sftp", "status_code", "is_unsupported",
-           "has_extension", "extended", "wait_for_writes",
+           "has_extension", "extended", "wait_for_writes", "setstat",
            "SFTP_FAILURE", "SFTP_OP_UNSUPPORTED"]
 
 
@@ -141,3 +141,22 @@ def wait_for_writes(sftp, f) -> None:
         fin(f)
     else:
         f.stat()
+
+
+def setstat(sftp, path: str, mode: Optional[int], mtime: int) -> None:
+    """Set permissions and access/modification time in one request.
+
+    Uses the private SFTPClient._request with SSH_FXP_SETSTAT (what
+    chmod() and utime() each send separately). If that fails - e.g. a
+    server or filesystem that refuses permissions - only the time is set
+    (with the public utime()), which must succeed."""
+    if mode is not None:
+        attr = paramiko.SFTPAttributes()
+        attr.st_mode = mode & 0o7777
+        attr.st_atime = attr.st_mtime = int(mtime)
+        try:
+            sftp._request(CMD_SETSTAT, path, attr)
+            return
+        except (IOError, AttributeError):
+            pass
+    sftp.utime(path, (int(mtime), int(mtime)))

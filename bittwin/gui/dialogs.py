@@ -442,9 +442,20 @@ class SettingsDialog(QDialog):
         self.reverify.setChecked(opts.reverify_source)
         self.newer = QCheckBox("Two-way: resolve conflicts in favour of the newer file")
         self.newer.setChecked(opts.conflict_newer_wins)
+        self.server_hash = QCheckBox("SFTP: hash on the server (needs shell access)")
+        self.server_hash.setChecked(opts.server_hash)
+        self.server_hash.setToolTip(
+            "Instead of reading every uploaded file back over the connection, ask the server to\n"
+            "compute its SHA-256 (sha256sum, reading from its disk with O_DIRECT where possible).\n"
+            "Much faster for big files, and it checks the server's disk instead of its memory\n"
+            "cache.\n\n"
+            "Trade-off: you trust the server's answer. A compromised or buggy server could\n"
+            "report the right hash for wrong data, which reading back would catch. Falls back\n"
+            "to reading back automatically if the server has no shell or no sha256sum.")
         v2.addWidget(self.archive)
         v2.addWidget(self.reverify)
         v2.addWidget(self.newer)
+        v2.addWidget(self.server_hash)
         rr = QHBoxLayout()
         rr.addWidget(QLabel("Retries after a failed verification"))
         self.retries = QSpinBox()
@@ -512,6 +523,7 @@ class SettingsDialog(QDialog):
         opts.reverify_source = self.reverify.isChecked()
         opts.conflict_newer_wins = self.newer.isChecked()
         opts.retries = self.retries.value()
+        opts.server_hash = self.server_hash.isChecked()
         opts.mass_delete_percent = float(self.mass_pct.value())
         opts.mass_delete_count = self.mass_count.value()
         pats = [p.strip() for p in self.excludes.toPlainText().splitlines() if p.strip()]

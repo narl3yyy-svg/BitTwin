@@ -22,7 +22,9 @@ If any check fails the temp file is discarded and the copy is retried.
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
 from .fs_local import CHUNK
@@ -38,6 +40,11 @@ def _write_all(f, buf) -> None:
         if n is None:          # paramiko returns None after writing everything
             return
         view = view[n:]
+
+
+# Files below this size are copied by several workers at once when a side is
+# remote: their cost is round trips, not bandwidth.
+PARALLEL_BELOW = 1024 * 1024
 
 
 def _parent(rel: str) -> str:
@@ -61,6 +68,9 @@ class Executor:
         self._last_emit = 0.0
         self._current = ""
         self._phase = ""
+        self._lock = threading.RLock()       # counters, log, progress
+        self._dir_lock = threading.Lock()    # parent-folder creation
+        self._stop = threading.Event()       # a worker saw a cancel
 
     # ------------------------------------------------------------ progress
     def _emit(self, force: bool = False, **extra) -> None:
@@ -78,16 +88,22 @@ class Executor:
         self.progress(info)
 
     def _tick(self, n: int) -> None:
-        self._work_done += n
-        self._emit()
+        with self._lock:
+            self._work_done += n
+            self._emit()
+
+    def _cancelled(self) -> bool:
+        return self._stop.is_set() or self.cancel()
 
     def _check_cancel(self) -> None:
-        if self.cancel():
+        if self._stop.is_set() or self.cancel():
+            self._stop.set()
             raise Cancelled()
 
     def _log(self, *parts) -> None:
         if self.log:
-            self.log.line(*parts)
+            with self._lock:
+                self.log.line(*parts)
 
     # --------------------------------------------------------------- main
     def run(self, items: list[PlanItem]) -> Summary:
@@ -119,27 +135,79 @@ class Executor:
         try:
             for group, fn in ((mkdirs, self._do_mkdir), (copies, self._do_transfer),
                               (file_deletes, self._do_delete), (dir_deletes, self._do_rmdir)):
+                if fn == self._do_transfer and self._workers() > 1:
+                    small = [it for it in group if it.is_copy and it.copy_bytes < PARALLEL_BELOW]
+                    rest = [it for it in group if not (it.is_copy
+                                                       and it.copy_bytes < PARALLEL_BELOW)]
+                    for it in rest:
+                        self._one(it, s, fn)
+                    self._parallel(small, s, fn)
+                    continue
                 for it in group:
-                    self._check_cancel()
-                    self._current = it.rel
-                    try:
-                        if it.action in it.blocked:
-                            raise SyncError(it.note or "This action is not allowed for this item")
-                        fn(it, s)
-                        it.done = True
-                    except Cancelled:
-                        raise
-                    except Exception as exc:  # record and continue with the next file
-                        it.error = str(exc) or exc.__class__.__name__
-                        s.failed += 1
-                        s.errors.append((it.rel, it.error))
-                        self._log("FAILED", it.action.value, it.rel, it.error)
-                    self._tick(1)
+                    self._one(it, s, fn)
         except Cancelled:
             s.cancelled = True
             self._log("CANCELLED", "by user")
         self._emit(force=True)
         return s
+
+    def _one(self, it: PlanItem, s: Summary, fn) -> None:
+        self._check_cancel()
+        self._current = it.rel
+        try:
+            if it.action in it.blocked:
+                raise SyncError(it.note or "This action is not allowed for this item")
+            fn(it, s)
+            it.done = True
+        except Cancelled:
+            raise
+        except Exception as exc:  # record and continue with the next file
+            it.error = str(exc) or exc.__class__.__name__
+            with self._lock:
+                s.failed += 1
+                s.errors.append((it.rel, it.error))
+            self._log("FAILED", it.action.value, it.rel, it.error)
+        self._tick(1)
+
+    def _workers(self) -> int:
+        remote = any(getattr(fs, "kind", "") == "sftp" for fs in self.fs.values())
+        if not remote:
+            return 1
+        n = max(1, int(self.opts.parallel))
+        if self.opts.server_hash:
+            n = min(n, 4)  # each worker may also open an exec channel (MaxSessions 10)
+        return n
+
+    def _parallel(self, items: list[PlanItem], s: Summary, fn) -> None:
+        """Copy small files with several workers, each on its own SFTP
+        channel. Cancel stops every worker within its current file."""
+        n = min(self._workers(), len(items))
+        sides = [fs for fs in self.fs.values() if hasattr(fs, "prepare_workers")]
+        for fs in sides:
+            n = min(n, fs.prepare_workers(n))
+        if n < 2:
+            for it in items:
+                self._one(it, s, fn)
+            return
+
+        def init():
+            for fs in sides:
+                fs.open_worker_channel()
+
+        def work(it):
+            try:
+                self._one(it, s, fn)
+            except Cancelled:
+                self._stop.set()
+
+        try:
+            with ThreadPoolExecutor(max_workers=n, initializer=init) as pool:
+                list(pool.map(work, items))
+        finally:
+            for fs in sides:
+                fs.release_all_workers()
+        if self._stop.is_set():
+            raise Cancelled()
 
     # ------------------------------------------------------------- helpers
     def _sides(self, action: Action) -> tuple[str, str]:
@@ -151,6 +219,12 @@ class Executor:
     def _ensure_parent(self, side: str, rel: str) -> None:
         parent = _parent(rel)
         if not parent or parent in self._dirs_ok[side]:
+            return
+        with self._dir_lock:
+            self._ensure_parent_locked(side, parent)
+
+    def _ensure_parent_locked(self, side: str, parent: str) -> None:
+        if parent in self._dirs_ok[side]:
             return
         fs = self.fs[side]
         st = fs.stat(parent)
@@ -356,15 +430,18 @@ class Executor:
         for attempt in range(self.opts.retries + 1):
             self._check_cancel()
             try:
-                digest, final = self._copy_once(src, dst, entry, it.rel)
+                had = it.right if dst == "R" else it.left
+                digest, final = self._copy_once(src, dst, entry, it.rel,
+                                                expect_new=had is None)
                 it.digest = digest
                 if dst == "R":
                     it.left_after, it.right_after = entry, final
                 else:
                     it.left_after, it.right_after = final, entry
-                s.copied += 1
-                s.verified += 1
-                s.copied_bytes += entry.size
+                with self._lock:
+                    s.copied += 1
+                    s.verified += 1
+                    s.copied_bytes += entry.size
                 self._log("COPIED", f"{src}->{dst}", it.rel, f"{entry.size} bytes",
                           f"sha256={digest}", "VERIFIED")
                 return
@@ -374,9 +451,13 @@ class Executor:
         raise last_error or SyncError("copy failed")
 
     def _copy_once(self, src: str, dst: str, entry: Entry,
-                   dst_rel: Optional[str] = None) -> tuple[str, Entry]:
+                   dst_rel: Optional[str] = None, expect_new: bool = False) -> tuple[str, Entry]:
         """Copy entry to dst_rel on the other side. The two names differ only
-        when a case-insensitive side spells it differently ('A.txt' vs 'a.txt')."""
+        when a case-insensitive side spells it differently ('A.txt' vs 'a.txt').
+        expect_new: the comparison found nothing at the destination, so the
+        copy is renamed into place with a rename that never overwrites; if
+        something appeared there meanwhile, the normal archive-and-replace
+        path is used instead."""
         sfs, dfs = self.fs[src], self.fs[dst]
         src_rel = entry.rel
         rel = dst_rel or src_rel
@@ -397,7 +478,8 @@ class Executor:
             h = hashlib.sha256()
             written = 0
             try:
-                with sfs.open_read(src_rel) as inp:
+                short_eof = getattr(sfs, "short_read_is_eof", False)
+                with sfs.open_read(src_rel, entry.size) as inp:
                     while True:
                         self._check_cancel()
                         buf = inp.read(CHUNK)
@@ -407,6 +489,8 @@ class Executor:
                         _write_all(out, buf)
                         written += len(buf)
                         self._tick(len(buf))
+                        if short_eof and len(buf) < CHUNK:
+                            break
             finally:
                 # 2. flush + fsync to the device
                 dfs.finish_temp(out)
@@ -420,7 +504,7 @@ class Executor:
             # 3. read the copy back from the device
             self._phase = "Verifying copy"
             dst_digest, dst_size = dfs.hash_file(tmp, uncached=True, progress=self._tick,
-                                                 cancel=self.cancel)
+                                                 cancel=self._cancelled, size=written)
             if dst_size != written or dst_digest != src_digest:
                 raise VerificationError(
                     f"Verification failed: copy hashes {dst_digest[:16]}..., "
@@ -430,25 +514,32 @@ class Executor:
             if self.opts.reverify_source:
                 self._phase = "Re-checking source"
                 again, _ = sfs.hash_file(src_rel, uncached=True, progress=self._tick,
-                                         cancel=self.cancel)
+                                         cancel=self._cancelled, size=entry.size)
                 if again != src_digest:
                     raise VerificationError("Source returned different data on a second read "
                                             "(failing drive or cable?)")
 
             # 5. attributes, archive old version, atomic rename
             dfs.set_attrs(tmp, entry.mtime, entry.mode)
-            existing = dfs.stat(rel)
-            if existing is not None and existing.is_dir:
-                self._discard(dst, rel)          # a folder cannot be replaced atomically
-            elif existing is not None and self.opts.archive:
-                self._keep_in_archive(dst, rel)  # rel stays in place
-            dfs.replace(tmp, rel)
-            ok = True
+            if expect_new:
+                try:
+                    dfs.replace_new(tmp, rel)
+                    ok = True
+                except FileExistsError:
+                    self._log("NOTE", dst, rel, "appeared since the comparison")
+            if not ok:
+                existing = dfs.stat(rel)
+                if existing is not None and existing.is_dir:
+                    self._discard(dst, rel)          # a folder cannot be replaced atomically
+                elif existing is not None and self.opts.archive:
+                    self._keep_in_archive(dst, rel)  # rel stays in place
+                dfs.replace(tmp, rel)
+                ok = True
         finally:
             if not ok:
                 dfs.remove_temp(tmp)
 
-        final = dfs.stat(rel)
+        final = dfs.entry_after_replace(rel, written, entry.mtime, entry.mode) or dfs.stat(rel)
         if final is None or final.size != entry.size:
             raise SyncError("File missing or wrong size after rename")
         return src_digest, final

@@ -46,7 +46,12 @@ For example:
   SHA-256-checked, then atomically renamed into place. On local drives the read-back
   bypasses the page cache, so it checks what is on the media. Over SFTP the read-back
   goes through the server, which usually answers from its page cache: it proves the
-  server received the right bytes, not that its disk holds them. With the archive on, the old
+  server received the right bytes, not that its disk holds them.
+- **Optional server-side hashing** (off by default) runs `sha256sum` on the SFTP server
+  through `exec_command`. Paths are validated and quoted with `shlex.quote`, and only two
+  fixed command forms are ever sent. With it on, upload verification relies on the
+  server's report instead of bytes BitTwin read itself, so only enable it for servers
+  you trust. With the archive on, the old
   version is hard-linked (or, without hard-link support, copied and verified) into the
   archive first, so the path is never empty. Only if even that copy fails (for example
   the drive is full) does BitTwin fall back to moving the old file first, which leaves

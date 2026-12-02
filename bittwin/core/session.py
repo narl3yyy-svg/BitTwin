@@ -14,10 +14,18 @@ from .model import Action, CompareMethod, Options, PlanItem, Status, Summary
 from .planner import Planner, baseline_from_plan
 
 
+def _apply(opts: Options, *sides) -> None:
+    """Per-run backend settings that come from Options."""
+    for fs in sides:
+        if hasattr(fs, "server_hash"):
+            fs.server_hash = bool(opts.server_hash)
+
+
 def compare(lfs, rfs, opts: Options, cancel: Optional[Callable[[], bool]] = None,
             status: Optional[Callable[[str], None]] = None,
             hash_progress: Optional[Callable[[str, int], None]] = None) -> list[PlanItem]:
     say = status or (lambda m: None)
+    _apply(opts, lfs, rfs)
     say("Scanning left side…")
     left = lfs.scan(opts.excludes, cancel, lambda d: say(f"Scanning left: {d or '/'}"))
     say("Scanning right side…")
@@ -40,11 +48,13 @@ def synchronize(lfs, rfs, opts: Options, items: list[PlanItem],
     """Carry out a plan. The history (with verified hashes) is updated for
     every mode, not only two-way. partial=True: the plan covers only some
     paths (e.g. a repair), so the history of all other paths is kept."""
+    _apply(opts, lfs, rfs)
     log = RunLog(title or f"sync mode={opts.mode.value} direction={opts.direction.value}")
     log.line("LEFT ", lfs.display)
     log.line("RIGHT", rfs.display)
     log.line("OPTIONS", f"compare={opts.compare.value} archive={opts.archive} "
-             f"reverify_source={opts.reverify_source} tolerance={opts.time_tolerance}s")
+             f"reverify_source={opts.reverify_source} tolerance={opts.time_tolerance}s "
+             f"server_hash={opts.server_hash}")
     try:
         ex = Executor(lfs, rfs, opts, log, cancel, progress)
         summary = ex.run(items)
@@ -66,6 +76,7 @@ def scrub(lfs, rfs, opts: Options, cancel: Optional[Callable[[], bool]] = None,
     """Re-read every file whose size and time still match the history and
     compare it with the stored SHA-256 (finds silent corruption)."""
     say = status or (lambda m: None)
+    _apply(opts, lfs, rfs)
     say("Scanning left side…")
     left = lfs.scan(opts.excludes, cancel)
     say("Scanning right side…")
