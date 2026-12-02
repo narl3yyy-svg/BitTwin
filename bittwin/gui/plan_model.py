@@ -34,9 +34,12 @@ STATUS_TEXT = {
     Status.DELETED_LEFT: "Deleted on left",
     Status.DELETED_RIGHT: "Deleted on right",
     Status.SYMLINK: "Symbolic link",
+    Status.NAME_COLLISION: "Name clash (case)",
+    Status.INVALID_NAME: "Name not allowed on target",
 }
 
-ATTENTION = {Status.CONFLICT, Status.DIFFERENT, Status.TYPE_MISMATCH}
+ATTENTION = {Status.CONFLICT, Status.DIFFERENT, Status.TYPE_MISMATCH,
+             Status.NAME_COLLISION, Status.INVALID_NAME}
 
 
 def needs_attention(it: PlanItem) -> bool:

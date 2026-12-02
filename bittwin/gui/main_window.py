@@ -16,14 +16,14 @@ from .. import __version__
 from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey
 from ..core.location import Location
 from ..core.log import logs_dir
-from ..core.model import (Action, Cancelled, CompareMethod, Direction, Options, PlanItem, Status,
+from ..core.model import (Action, Cancelled, CompareMethod, Direction, Options, PlanItem,
                           SyncMode)
 from . import theme
 from .dialogs import (ConfirmDialog, ResultDialog, SettingsDialog, SFTPDialog, ask_trust_host,
                       plan_stats)
 from .location_panel import LocationPanel
-from .plan_model import (C_ACTION, C_LNAME, C_LSIZE, C_LTIME, C_RNAME, C_RSIZE, C_RTIME,
-                         PlanFilter, PlanModel)
+from .plan_model import (ATTENTION, C_ACTION, C_LNAME, C_LSIZE, C_LTIME, C_RNAME, C_RSIZE,
+                         C_RTIME, PlanFilter, PlanModel)
 from .util import app_icon, human_duration, human_size, icon, message, plain_label
 from .workers import CompareWorker, SyncWorker
 
@@ -547,8 +547,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1)
         st = plan_stats(items)
         work = st["ltr"] + st["rtl"] + st["mk_l"] + st["mk_r"] + st["del_l"] + st["del_r"]
-        attention = sum(1 for i in items if i.status in (Status.CONFLICT, Status.DIFFERENT,
-                                                         Status.TYPE_MISMATCH))
+        attention = sum(1 for i in items if i.status in ATTENTION)
         bits = []
         if st["ltr"] or st["mk_r"]:
             bits.append(f"→ {st['ltr']:,} files ({human_size(st['ltr_bytes'])})")
@@ -691,6 +690,8 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
 
         def can(it: PlanItem, a: Action) -> bool:
+            if resolve(it, a) in it.blocked:
+                return False
             if a in (Action.COPY_LTR, Action.MKDIR_RIGHT):
                 return it.left is not None and not it.left.is_link
             if a in (Action.COPY_RTL, Action.MKDIR_LEFT):

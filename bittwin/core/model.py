@@ -59,6 +59,18 @@ class Status(str, enum.Enum):
     DELETED_LEFT = "deleted_left"  # two-way: removed on left since last sync
     DELETED_RIGHT = "deleted_right"
     SYMLINK = "symlink"            # symlinks are never followed or copied
+    NAME_COLLISION = "name_collision"  # names differ only in case; target can't hold both
+    INVALID_NAME = "invalid_name"      # name not allowed on the target filesystem
+
+
+@dataclass(frozen=True)
+class FSCaps:
+    """What a filesystem can store. The safe default is a normal Linux
+    filesystem: case-sensitive, any name but '/' and NUL."""
+
+    case_insensitive: bool = False
+    restricted_names: bool = False   # FAT/exFAT/NTFS rules (no : ? " \\ * < > |, ...)
+    fstype: str = ""
 
 
 @dataclass
@@ -83,6 +95,9 @@ class PlanItem:
     action: Action
     suggested: Action = Action.NONE
     note: str = ""
+    # Actions that must never run for this item, even if picked by hand
+    # (e.g. copying a name the target filesystem cannot store).
+    blocked: frozenset = frozenset()
     # filled in by the executor
     done: bool = False
     error: str = ""

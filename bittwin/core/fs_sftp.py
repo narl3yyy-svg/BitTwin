@@ -17,7 +17,7 @@ import paramiko
 from . import sftp_compat
 from .fs_local import (CHUNK, ancestors, is_excluded, is_safe_name, join_rel, temp_name_for,
                        validate_rel)
-from .model import TEMP_SUFFIX, Cancelled, Entry, LinkUnsupported, UnsafePath
+from .model import TEMP_SUFFIX, Cancelled, Entry, FSCaps, LinkUnsupported, UnsafePath
 
 ProgressCB = Optional[Callable[[int], None]]
 CancelCB = Optional[Callable[[], bool]]
@@ -172,6 +172,7 @@ class SFTPFS:
         self.cfg = cfg
         self.rejected: list[str] = []      # unsafe names sent by the server
         self._safe_dirs: set[str] = set()
+        self._caps: Optional[FSCaps] = None
         self.client, self.sftp = connect(cfg)
         root = cfg.remote_path or "."
         try:
@@ -207,6 +208,43 @@ class SFTPFS:
             if not stat.S_ISDIR(a.st_mode or 0):
                 return
             self._safe_dirs.add(d)
+
+    def fs_capabilities(self) -> FSCaps:
+        """Probe the server once: assume case-sensitive unless a hidden probe
+        file is also found under its upper-case name. A second probe with a
+        ':' in the name tells whether Windows name rules apply. Probe files
+        are removed straight away; on a read-only folder nothing is written
+        and the normal (case-sensitive) rules are assumed."""
+        if self._caps is not None:
+            return self._caps
+        tag = _secrets.token_hex(4)
+        probe = self._p(f".bittwin-case-{tag}{TEMP_SUFFIX}")
+        odd = self._p(f".bittwin-name-{tag}:x{TEMP_SUFFIX}")
+        ci = restricted = False
+        try:
+            self.sftp.open(probe, "w").close()
+        except IOError:
+            self._caps = FSCaps(False, False, "sftp")
+            return self._caps
+        try:
+            try:
+                self.sftp.lstat(posixpath.join(posixpath.dirname(probe),
+                                               posixpath.basename(probe).upper()))
+                ci = True
+            except IOError:
+                ci = False
+            try:
+                self.sftp.open(odd, "w").close()
+                self.sftp.remove(odd)
+            except IOError:
+                restricted = True
+        finally:
+            try:
+                self.sftp.remove(probe)
+            except IOError:
+                pass
+        self._caps = FSCaps(ci, restricted, "sftp")
+        return self._caps
 
     def check_root(self) -> None:
         try:

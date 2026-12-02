@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from .model import (Action, Cancelled, CompareMethod, Direction, Entry, Options,
+from .fscaps import name_problem, reserved_name
+from .model import (Action, Cancelled, CompareMethod, Direction, Entry, FSCaps, Options,
                     PlanItem, Status, SyncMode)
 
 Baseline = dict[str, dict]
@@ -16,15 +17,31 @@ def _parent_dirs(rel: str):
         yield rel
 
 
+# Actions that write a name onto a side.
+_WRITES = {"L": (Action.COPY_RTL, Action.MKDIR_LEFT), "R": (Action.COPY_LTR, Action.MKDIR_RIGHT)}
+
+
+def _caps_of(fs) -> FSCaps:
+    fn = getattr(fs, "fs_capabilities", None)
+    if fn is None:
+        return FSCaps()
+    try:
+        return fn()
+    except Exception:
+        return FSCaps()
+
+
 class Planner:
     def __init__(self, opts: Options, left_fs=None, right_fs=None,
                  cancel: Optional[Callable[[], bool]] = None,
-                 hash_progress: Optional[Callable[[str, int], None]] = None):
+                 hash_progress: Optional[Callable[[str, int], None]] = None,
+                 caps: Optional[dict] = None):
         self.opts = opts
         self.left_fs = left_fs
         self.right_fs = right_fs
         self.cancel = cancel
         self.hash_progress = hash_progress
+        self.caps = caps or {"L": _caps_of(left_fs), "R": _caps_of(right_fs)}
 
     # ------------------------------------------------------------ helpers
     def _time_eq(self, a: float, b: float) -> bool:
@@ -60,21 +77,102 @@ class Planner:
               baseline: Optional[Baseline] = None) -> list[PlanItem]:
         baseline = baseline or {}
         items: list[PlanItem] = []
-        for rel in sorted(set(left) | set(right)):
+        for rel, l, r, collision in self._pairs(left, right):
             if self.cancel and self.cancel():
                 raise Cancelled()
-            l, r = left.get(rel), right.get(rel)
+            if collision:
+                items.append(PlanItem(rel, l, r, Status.NAME_COLLISION, Action.SKIP,
+                                      note=collision, blocked=self._all_writes()))
+                continue
             if (l and l.is_link) or (r and r.is_link):
                 items.append(PlanItem(rel, l, r, Status.SYMLINK, Action.SKIP,
                                       note="Symbolic links are not synced"))
                 continue
             if self.opts.mode == SyncMode.TWO_WAY:
-                items.append(self._two_way(rel, l, r, baseline.get(rel)))
+                it = self._two_way(rel, l, r, baseline.get(rel))
             else:
-                items.append(self._one_way(rel, l, r))
+                it = self._one_way(rel, l, r)
+            self._check_names(it)
+            if l and r and l.rel != r.rel and it.status == Status.EQUAL:
+                it.note = f"Same file - the name differs only in case ('{l.rel}' / '{r.rel}')"
+            items.append(it)
         if self.opts.mode == SyncMode.TWO_WAY:
             self._fix_two_way_dirs(items)
         return items
+
+    # ------------------------------------------ case-insensitive targets
+    def _all_writes(self) -> frozenset:
+        return frozenset(a for side in ("L", "R") if self.caps[side].case_insensitive
+                         for a in _WRITES[side])
+
+    def _pairs(self, left: dict[str, Entry], right: dict[str, Entry]):
+        """(rel, left entry, right entry, collision note) for every path.
+
+        On a case-insensitive side, 'Photo.JPG' and 'photo.jpg' are one file,
+        so paths are matched by their case-folded form: a case-only difference
+        is the same file (not a copy plus a delete), and two source names that
+        would land on the same target name are a collision, never merged."""
+        ci_l = self.caps["L"].case_insensitive
+        ci_r = self.caps["R"].case_insensitive
+        if not (ci_l or ci_r):
+            for rel in sorted(set(left) | set(right)):
+                yield rel, left.get(rel), right.get(rel), ""
+            return
+        groups: dict[str, tuple[list, list]] = {}
+        for rel in left:
+            groups.setdefault(rel.casefold(), ([], []))[0].append(rel)
+        for rel in right:
+            groups.setdefault(rel.casefold(), ([], []))[1].append(rel)
+        collided = {k for k, (ls, rs) in groups.items()
+                    if (len(ls) > 1 and ci_r) or (len(rs) > 1 and ci_l)}
+
+        def collided_parent(key: str) -> str:
+            for p in _parent_dirs(key):
+                if p in collided:
+                    return p
+            return ""
+
+        out = []
+        for key, (ls, rs) in groups.items():
+            names = sorted(set(ls) | set(rs))
+            if key in collided:
+                note = ("Names differ only in upper/lower case (" + ", ".join(names) +
+                        ") - the target can't tell them apart. Rename one of them")
+                out += [(n, left.get(n), right.get(n), note) for n in names]
+                continue
+            parent = collided_parent(key)
+            if parent:
+                note = "Inside a folder whose name collides by case - rename that folder first"
+                out += [(n, left.get(n), right.get(n), note) for n in names]
+                continue
+            if len(ls) == 1 and len(rs) == 1 and ls[0] != rs[0]:
+                # The same file; use the name of the case-sensitive side.
+                rel = rs[0] if (ci_l and not ci_r) else ls[0]
+                out.append((rel, left[ls[0]], right[rs[0]], ""))
+                continue
+            out += [(n, left.get(n), right.get(n), "") for n in names]
+        out.sort(key=lambda t: t[0])
+        yield from out
+
+    def _check_names(self, it: PlanItem) -> None:
+        """Names the target filesystem cannot store are skipped up front
+        (otherwise the copy fails, or a trailing dot is silently dropped and
+        the next sync deletes the result)."""
+        for side in ("L", "R"):
+            if it.action not in _WRITES[side]:
+                continue
+            if self.caps[side].restricted_names:
+                problem = name_problem(it.rel)
+                if problem:
+                    it.status = Status.INVALID_NAME
+                    it.action = it.suggested = Action.SKIP
+                    it.note = problem + " - rename it on the source"
+                    it.blocked = frozenset(_WRITES[side])
+                    return
+                dev = reserved_name(it.rel)
+                if dev:
+                    it.note = (f"'{dev}' is a reserved device name on Windows - Linux can "
+                               "store it, but Windows won't open it")
 
     # --------------------------------------------------- mirror / update
     def _one_way(self, rel, l, r) -> PlanItem:

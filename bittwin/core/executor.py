@@ -112,6 +112,8 @@ class Executor:
                     self._check_cancel()
                     self._current = it.rel
                     try:
+                        if it.action in it.blocked:
+                            raise SyncError(it.note or "This action is not allowed for this item")
                         fn(it, s)
                         it.done = True
                     except Cancelled:
@@ -289,7 +291,7 @@ class Executor:
         for attempt in range(self.opts.retries + 1):
             self._check_cancel()
             try:
-                digest, final = self._copy_once(src, dst, entry)
+                digest, final = self._copy_once(src, dst, entry, it.rel)
                 it.digest = digest
                 if dst == "R":
                     it.left_after, it.right_after = entry, final
@@ -306,10 +308,14 @@ class Executor:
                 self._log("RETRY", it.rel, f"attempt {attempt + 1}:", str(exc))
         raise last_error or SyncError("copy failed")
 
-    def _copy_once(self, src: str, dst: str, entry: Entry) -> tuple[str, Entry]:
+    def _copy_once(self, src: str, dst: str, entry: Entry,
+                   dst_rel: Optional[str] = None) -> tuple[str, Entry]:
+        """Copy entry to dst_rel on the other side. The two names differ only
+        when a case-insensitive side spells it differently ('A.txt' vs 'a.txt')."""
         sfs, dfs = self.fs[src], self.fs[dst]
-        rel = entry.rel
-        before = sfs.stat(rel)
+        src_rel = entry.rel
+        rel = dst_rel or src_rel
+        before = sfs.stat(src_rel)
         if before is None:
             raise SyncError("Source file no longer exists - compare again")
         if before.is_link:
@@ -326,7 +332,7 @@ class Executor:
             h = hashlib.sha256()
             written = 0
             try:
-                with sfs.open_read(rel) as inp:
+                with sfs.open_read(src_rel) as inp:
                     while True:
                         self._check_cancel()
                         buf = inp.read(CHUNK)
@@ -341,7 +347,7 @@ class Executor:
                 dfs.finish_temp(out)
             src_digest = h.hexdigest()
 
-            after = sfs.stat(rel)
+            after = sfs.stat(src_rel)
             if after is None or after.size != before.size or after.mtime != before.mtime \
                     or written != before.size:
                 raise VerificationError("Source changed while it was being copied")
@@ -358,7 +364,7 @@ class Executor:
             # 4. re-read the source
             if self.opts.reverify_source:
                 self._phase = "Re-checking source"
-                again, _ = sfs.hash_file(rel, uncached=True, progress=self._tick,
+                again, _ = sfs.hash_file(src_rel, uncached=True, progress=self._tick,
                                          cancel=self.cancel)
                 if again != src_digest:
                     raise VerificationError("Source returned different data on a second read "

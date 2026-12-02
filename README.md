@@ -230,6 +230,14 @@ Nothing is ever sent anywhere except to the SFTP servers you connect to yourself
 - **Symbolic links** are listed but never followed or copied, so a link can't pull files from
   outside the folder into the sync.
 - **Empty folders** are synced. Special files (sockets, device nodes) are ignored.
+- **USB sticks and Windows drives (FAT, exFAT, NTFS) and SMB shares** can't tell
+  `Photo.JPG` from `photo.jpg`, and can't store names with `: ? " \ * < > |` or a trailing
+  dot or space. BitTwin detects these drives and flags such files under **Needs
+  attention** (*Name clash (case)* / *Name not allowed on target*) instead of letting one
+  file silently overwrite another. A name that differs only in case on the two sides is
+  treated as the same file. Windows device names such as `CON` or `NUL` are copied (Linux
+  can store them) with a warning that Windows won't open them. On SFTP, BitTwin checks
+  with a hidden probe file whether the server ignores case.
 - **Permissions** are copied where the destination supports them. FAT/exFAT/NTFS drives
   don't, which is harmless; the file contents are what's verified.
 - If a source file **changes during the copy**, BitTwin notices, discards the copy and

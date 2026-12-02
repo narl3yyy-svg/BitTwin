@@ -9,7 +9,7 @@ import os
 import stat
 from typing import BinaryIO, Callable, Optional
 
-from .model import Cancelled, Entry, LinkUnsupported, TEMP_SUFFIX, UnsafePath
+from .model import Cancelled, Entry, FSCaps, LinkUnsupported, TEMP_SUFFIX, UnsafePath
 
 CHUNK = 1024 * 1024  # 1 MiB
 
@@ -75,8 +75,16 @@ class LocalFS:
     def __init__(self, root: str):
         self.root = os.path.abspath(os.path.expanduser(root))
         self._safe_dirs: set[str] = set()
+        self._caps: Optional[FSCaps] = None
 
     # ----------------------------------------------------------------- info
+    def fs_capabilities(self) -> FSCaps:
+        """Case sensitivity / name rules of the filesystem holding the root."""
+        if self._caps is None:
+            from .fscaps import local_caps
+            self._caps = local_caps(self.root)
+        return self._caps
+
     @property
     def display(self) -> str:
         return self.root
