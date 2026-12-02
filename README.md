@@ -191,9 +191,15 @@ Click **SFTP…** on either side:
   - You can also see or remove it in **KDE Wallet Manager** under *BitTwin SFTP*.
   - If no secure password store is available, the option is greyed out. BitTwin never
     falls back to saving secrets as plain text.
-- Copies to and from SFTP are verified by **reading the uploaded file back over the
-  connection** and comparing SHA-256 hashes. BitTwin also asks the server to `fsync` the
-  file (OpenSSH supports this).
+- **What SFTP verification proves.** An upload is checked by reading the file back over
+  the connection and comparing SHA-256 hashes, after asking the server to `fsync` it
+  (OpenSSH supports this). That proves the **server received and stored exactly the
+  right bytes**. It does *not* prove they are on the server's disk: the server normally
+  answers the read from its memory cache, and BitTwin can't ask it to bypass that cache
+  over plain SFTP. A disk on the server that silently corrupts data would only show up
+  in a later **Verify bit for bit** (after the cache has been cleared, e.g. a reboot).
+  Downloads to a local drive get the full check: the local copy is read back from the
+  drive itself.
 
 ---
 

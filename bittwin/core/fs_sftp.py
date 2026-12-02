@@ -341,7 +341,11 @@ class SFTPFS:
 
     def hash_file(self, rel: str, uncached: bool = True, progress: ProgressCB = None,
                   cancel: CancelCB = None) -> tuple[str, int]:
-        """SHA-256 of the remote file, read back over the wire."""
+        """SHA-256 of the remote file, read back over the wire.
+
+        `uncached` cannot be honoured over SFTP: the server usually answers
+        from its page cache, so this proves what the server holds in memory /
+        received, not what is on its disk."""
         h = hashlib.sha256()
         total = 0
         with self.open_read(rel) as f:

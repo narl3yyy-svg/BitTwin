@@ -43,7 +43,10 @@ For example:
   are rejected, every path is validated, symbolic links are never followed, and BitTwin
   refuses to write through a folder that is a symbolic link.
 - **Verified writes.** Each copy goes to a temp file, is `fsync`ed, read back and
-  SHA-256-checked, then atomically renamed into place. With the archive on, the old
+  SHA-256-checked, then atomically renamed into place. On local drives the read-back
+  bypasses the page cache, so it checks what is on the media. Over SFTP the read-back
+  goes through the server, which usually answers from its page cache: it proves the
+  server received the right bytes, not that its disk holds them. With the archive on, the old
   version is hard-linked (or, without hard-link support, copied and verified) into the
   archive first, so the path is never empty. Only if even that copy fails (for example
   the drive is full) does BitTwin fall back to moving the old file first, which leaves

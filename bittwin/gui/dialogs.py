@@ -453,7 +453,9 @@ class SettingsDialog(QDialog):
         rr.addStretch()
         v2.addLayout(rr)
         note = QLabel("Every copy is always written to a temporary file, flushed to disk, read back "
-                      "and checked with SHA-256 before it replaces anything.")
+                      "and checked with SHA-256 before it replaces anything. (On an SFTP server "
+                      "the read-back usually comes from the server's memory cache, so it proves "
+                      "the server received the right bytes.)")
         note.setObjectName("Muted")
         note.setWordWrap(True)
         v2.addWidget(note)
