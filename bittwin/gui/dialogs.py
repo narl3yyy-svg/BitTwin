@@ -16,7 +16,8 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
 
 from ..core import secrets
 from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey, trust_host_key
-from ..core.model import DEFAULT_EXCLUDES, Action, CompareMethod, Options, PlanItem
+from ..core.guard import deletion_guard, plan_stats  # noqa: F401 (plan_stats re-exported)
+from ..core.model import DEFAULT_EXCLUDES, CompareMethod, Options
 from . import theme
 from .util import esc, human_size, icon, message, plain_label
 from .workers import ConnectWorker
@@ -452,6 +453,24 @@ class SettingsDialog(QDialog):
         rr.addWidget(self.retries)
         rr.addStretch()
         v2.addLayout(rr)
+        md = QHBoxLayout()
+        md.addWidget(QLabel("Ask twice before removing more than"))
+        self.mass_pct = QSpinBox()
+        self.mass_pct.setRange(1, 100)
+        self.mass_pct.setSuffix(" %")
+        self.mass_pct.setValue(int(opts.mass_delete_percent))
+        md.addWidget(self.mass_pct)
+        md.addWidget(QLabel("of a side's files, or more than"))
+        self.mass_count = QSpinBox()
+        self.mass_count.setRange(1, 10_000_000)
+        self.mass_count.setValue(opts.mass_delete_count)
+        md.addWidget(self.mass_count)
+        md.addWidget(QLabel("files"))
+        md.addStretch()
+        for w in (self.mass_pct, self.mass_count):
+            w.setToolTip("Protects against syncing with the wrong folder or a drive that isn't "
+                         "mounted. Applies even with the archive on.")
+        v2.addLayout(md)
         note = QLabel("Every copy is always written to a temporary file, flushed to disk, read back "
                       "and checked with SHA-256 before it replaces anything. (On an SFTP server "
                       "the read-back usually comes from the server's memory cache, so it proves "
@@ -493,6 +512,8 @@ class SettingsDialog(QDialog):
         opts.reverify_source = self.reverify.isChecked()
         opts.conflict_newer_wins = self.newer.isChecked()
         opts.retries = self.retries.value()
+        opts.mass_delete_percent = float(self.mass_pct.value())
+        opts.mass_delete_count = self.mass_count.value()
         pats = [p.strip() for p in self.excludes.toPlainText().splitlines() if p.strip()]
         for must in (".bittwin-archive", "*.bittwin-tmp"):
             if must not in pats:
@@ -502,34 +523,6 @@ class SettingsDialog(QDialog):
 
 
 # ==================================================================== confirm
-def plan_stats(items: list[PlanItem]) -> dict:
-    s = {"ltr": 0, "ltr_bytes": 0, "rtl": 0, "rtl_bytes": 0, "mk_l": 0, "mk_r": 0,
-         "del_l": 0, "del_r": 0, "mv_l": 0, "mv_r": 0, "skip": 0, "equal": 0}
-    for it in items:
-        a = it.action
-        if a == Action.MOVE_RIGHT:
-            s["mv_r"] += 1
-        elif a == Action.MOVE_LEFT:
-            s["mv_l"] += 1
-        elif a == Action.COPY_LTR:
-            s["ltr"] += 1
-            s["ltr_bytes"] += it.copy_bytes
-        elif a == Action.COPY_RTL:
-            s["rtl"] += 1
-            s["rtl_bytes"] += it.copy_bytes
-        elif a == Action.MKDIR_RIGHT:
-            s["mk_r"] += 1
-        elif a == Action.MKDIR_LEFT:
-            s["mk_l"] += 1
-        elif a == Action.DELETE_LEFT:
-            s["del_l"] += 1
-        elif a == Action.DELETE_RIGHT:
-            s["del_r"] += 1
-        elif a == Action.SKIP:
-            s["skip"] += 1
-        else:
-            s["equal"] += 1
-    return s
 
 
 class ConfirmDialog(QDialog):
@@ -600,17 +593,49 @@ class ConfirmDialog(QDialog):
             lab.setWordWrap(True)
             lay.addWidget(lab)
 
+        # Mass-deletion guard (same rules as the command line). Shown even
+        # with the archive on.
+        self.guard = deletion_guard(items, opts, hints=info.get("side_hints"))
+        self.really = None
+        for msg in self.guard.messages:
+            lab = QLabel(f"<b style='color:{c['danger']}'>⚠ {esc(msg)}</b>")
+            lab.setWordWrap(True)
+            lay.addWidget(lab)
+        if self.guard.empty_source:
+            self.really = QCheckBox("Yes, really remove everything")
+            lay.addWidget(self.really)
+
         bb = QHBoxLayout()
         bb.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         go = QPushButton("Start sync")
         go.setObjectName("Primary")
-        go.setDefault(True)
-        go.clicked.connect(self.accept)
+        go.setDefault(not self.guard.needs_second_confirmation)
+        go.clicked.connect(self._go)
+        self.go_btn = go
+        if self.really is not None:
+            go.setEnabled(False)
+            self.really.toggled.connect(go.setEnabled)
+            cancel.setDefault(True)
         bb.addWidget(cancel)
         bb.addWidget(go)
         lay.addLayout(bb)
+
+    def _go(self) -> None:
+        if self.guard.mass_delete and not self.guard.empty_source:
+            n = self.guard.removed_left + self.guard.removed_right
+            box = QMessageBox(QMessageBox.Icon.Warning, "Remove this many files?",
+                              f"This sync removes {n:,} files. That is a lot more than usual - "
+                              "please make sure the right folders are selected and that no drive "
+                              "is missing.\n\nRemove them?",
+                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.button(QMessageBox.StandardButton.Yes).setText(f"Remove {n:,} files")
+            box.setDefaultButton(QMessageBox.StandardButton.No)
+            if box.exec() != QMessageBox.StandardButton.Yes:
+                return
+        self.accept()
 
 
 class ResultDialog(QDialog):

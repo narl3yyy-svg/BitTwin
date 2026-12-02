@@ -332,6 +332,8 @@ class MainWindow(QMainWindow):
         o.reverify_source = s.value("reverify_source", o.reverify_source, type=bool)
         o.conflict_newer_wins = s.value("conflict_newer_wins", o.conflict_newer_wins, type=bool)
         o.retries = int(s.value("retries", o.retries))
+        o.mass_delete_percent = float(s.value("mass_delete_percent", o.mass_delete_percent))
+        o.mass_delete_count = int(s.value("mass_delete_count", o.mass_delete_count))
         ex = s.value("excludes", None)
         if ex:
             try:
@@ -350,6 +352,8 @@ class MainWindow(QMainWindow):
         s.setValue("reverify_source", o.reverify_source)
         s.setValue("conflict_newer_wins", o.conflict_newer_wins)
         s.setValue("retries", o.retries)
+        s.setValue("mass_delete_percent", o.mass_delete_percent)
+        s.setValue("mass_delete_count", o.mass_delete_count)
         s.setValue("excludes", json.dumps(o.excludes))
         s.setValue("theme", self.theme_choice)
 

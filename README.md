@@ -139,6 +139,11 @@ sudo apt install python3 python3-pyqt6 python3-paramiko python3-keyring libqt6sv
 5. Review the list. Use the filters (**Changes**, **Needs attention**, **All**, **Identical**)
    and the search box. **Right-click** any row to copy the other way, remove, or skip it.
 6. Press **Synchronize** (`Ctrl+Enter`), check the summary, and confirm.
+   If the source side is **empty** (for example a drive that isn't mounted), BitTwin
+   refuses to remove everything on the target unless you tick *Yes, really remove
+   everything*. If a run would remove more than 30% of a side's files (at least 10), or
+   more than 1,000 files, it asks a second time. Both checks apply with the archive on,
+   too; the thresholds are in Settings.
 7. When it finishes, BitTwin **compares again automatically** to confirm both sides match.
    For complete certainty, press **Verify bit for bit**.
 
@@ -241,6 +246,7 @@ Open them from the **☰** menu at the top right.
 | Re-read the source after every copy | On | Catches failing drives and cables; costs one extra read |
 | Retries after a failed verification | 2 | |
 | Two-way: newer file wins conflicts | On | Turn off to skip conflicts until you decide |
+| Ask twice before removing more than | 30 % / 1,000 files | Mass-deletion guard (see Quick start) |
 | Exclude patterns | `.Trash-*`, `lost+found`, … | One per line. Matches names or paths (`*.tmp`, `node_modules`, `cache/*`) |
 | Theme | Follow system | Light / Dark / System |
 

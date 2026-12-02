@@ -9,6 +9,7 @@ import traceback
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from ..core import session
+from ..core.guard import side_hints
 from ..core.model import Cancelled, Options
 
 
@@ -52,7 +53,8 @@ class CompareWorker(_Base):
                                     self._hash_progress)
             info = {"free_left": lfs.free_space(), "free_right": rfs.free_space(),
                     "left": lfs.display, "right": rfs.display,
-                    "rejected": getattr(lfs, "rejected", []) + getattr(rfs, "rejected", [])}
+                    "rejected": getattr(lfs, "rejected", []) + getattr(rfs, "rejected", []),
+                    "side_hints": side_hints(lfs, rfs)}
             self.done.emit(items, info)
         except Cancelled:
             self.failed.emit(Cancelled())

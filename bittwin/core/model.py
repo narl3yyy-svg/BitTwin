@@ -164,6 +164,12 @@ class Options:
     excludes: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
     # Two-way conflicts are pre-resolved in favour of the newer file.
     conflict_newer_wins: bool = True
+    # Mass-deletion guard: a sync that removes more than this share of a
+    # side's files (and at least mass_delete_min of them), or more than
+    # mass_delete_count files, needs a second confirmation.
+    mass_delete_percent: float = 30.0
+    mass_delete_count: int = 1000
+    mass_delete_min: int = 10
 
 
 @dataclass
