@@ -295,8 +295,13 @@ Nothing is ever sent anywhere except to the SFTP servers you connect to yourself
   retries. If it changed since the comparison, it asks you to compare again.
 - **Cancel** stops safely after the current file. Files already copied are complete and
   verified; the one in progress is discarded.
-- To restore something from the archive, open `.bittwin-archive` in Dolphin (press
-  `Ctrl+H` to show hidden folders) and copy it back.
+- **Archive manager** (**☰ → Archive…**): lists the archive runs on each side (date, file
+  count, size). **Restore** puts a single file or a whole run back where it was, using the
+  verified copy; a file that is there now is archived first, and the archived copy stays.
+  **Prune** deletes runs older than N days, or all but the newest N, after showing exactly
+  how many files and how much space will be permanently deleted. Nothing is ever pruned
+  automatically. The space the archive uses is shown on each side's card after a compare.
+  (You can still open `.bittwin-archive` in Dolphin; press `Ctrl+H` to show hidden folders.)
 
 ---
 

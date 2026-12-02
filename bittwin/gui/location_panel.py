@@ -113,11 +113,20 @@ class LocationPanel(QFrame):
     # --------------------------------------------------------------- state
     def set_location(self, loc: Location) -> None:
         self.location = loc
+        self.archive_note = ""
         self._render()
         self.changed.emit()
 
     def set_local(self, path: str) -> None:
         self.set_location(Location("local", os.path.abspath(path)))
+
+    def set_archive_usage(self, usage) -> None:
+        """(runs, files, bytes) of .bittwin-archive on this side, or None."""
+        if usage and usage[1]:
+            self.archive_note = f"archive {human_size(usage[2])}"
+        else:
+            self.archive_note = ""
+        self._render()
 
     def _render(self) -> None:
         loc = self.location
@@ -153,6 +162,8 @@ class LocationPanel(QFrame):
             self.kind_badge.setText("DRIVE" if loc.path.startswith(("/media", "/run/media", "/mnt"))
                                     else "LOCAL")
             self.kind_badge.show()
+        if loc.is_set and getattr(self, "archive_note", ""):
+            self.meta.setText(" · ".join(t for t in (self.meta.text(), self.archive_note) if t))
         pm = self.icon_label.pixmap()
         self.icon_label.setVisible(pm is not None and not pm.isNull())
         self.path_label.setToolTip(plain_tip(self._full) if self._full else "")

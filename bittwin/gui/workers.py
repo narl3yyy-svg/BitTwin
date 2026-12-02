@@ -13,6 +13,14 @@ from ..core.guard import side_hints
 from ..core.model import Cancelled, Options
 
 
+def _usage(fs):
+    try:
+        from ..core.archive import usage
+        return usage(fs)
+    except Exception:  # noqa: BLE001 - only informational
+        return None
+
+
 class _Base(QThread):
     failed = pyqtSignal(object)   # the exception
     status = pyqtSignal(str)
@@ -54,7 +62,8 @@ class CompareWorker(_Base):
             info = {"free_left": lfs.free_space(), "free_right": rfs.free_space(),
                     "left": lfs.display, "right": rfs.display,
                     "rejected": getattr(lfs, "rejected", []) + getattr(rfs, "rejected", []),
-                    "side_hints": side_hints(lfs, rfs)}
+                    "side_hints": side_hints(lfs, rfs),
+                    "archive": {"L": _usage(lfs), "R": _usage(rfs)}}
             self.done.emit(items, info)
         except Cancelled:
             self.failed.emit(Cancelled())

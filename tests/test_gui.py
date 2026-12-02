@@ -52,6 +52,7 @@ class GuiTests(unittest.TestCase):
             os.makedirs(R)
             write(L, "a/b.txt", b"hello")
             write(L, "<b>tricky<i>.txt", b"x")
+            write(R, ".bittwin-archive/2024-01-01_000000/old.bin", b"z" * 2048)
             win = mw.MainWindow()
             win.left_panel.set_local(L)
             win.right_panel.set_local(R)
@@ -64,6 +65,8 @@ class GuiTests(unittest.TestCase):
             self.assertIsNone(win.worker)
             self.assertTrue(win.sync_btn.isEnabled())
             self.assertEqual(sorted(i.rel for i in win.items), ["<b>tricky<i>.txt", "a", "a/b.txt"])
+            self.assertIn("archive 2.0 KB", win.right_panel.meta.text())
+            self.assertNotIn("archive", win.left_panel.meta.text())
             win.close()
         finally:
             shutil.rmtree(tmp)

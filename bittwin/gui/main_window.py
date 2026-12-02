@@ -150,6 +150,8 @@ class MainWindow(QMainWindow):
         menu_btn.setToolTip("Settings and more")
         menu = QMenu(self)
         menu.addAction(icon("configure"), "Settings…", self.open_settings)
+        menu.addAction(icon("document-revert", "folder-backup", "archive-extract"), "Archive…",
+                       self.open_archive)
         menu.addAction(icon("document-open-folder"), "Open logs folder",
                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(logs_dir())))
         menu.addSeparator()
@@ -581,6 +583,9 @@ class MainWindow(QMainWindow):
     def _compare_done(self, items: list[PlanItem], info: dict) -> None:
         self.items = items
         self.info = info
+        arch = info.get("archive") or {}
+        self.left_panel.set_archive_usage(arch.get("L"))
+        self.right_panel.set_archive_usage(arch.get("R"))
         self.model.set_items(items)
         self.stack.setCurrentIndex(1)
         st = plan_stats(items)
@@ -839,6 +844,19 @@ class MainWindow(QMainWindow):
         self.model.refresh()
         self.proxy.invalidate()
         self._update_state()
+
+    # ============================================================= archive
+    def open_archive(self) -> None:
+        if self.worker is not None:
+            return
+        from .dialogs import ArchiveDialog
+        sides = [(name, p.location) for name, p in (("Left", self.left_panel),
+                                                     ("Right", self.right_panel))
+                 if p.location.is_set]
+        if not sides:
+            message(self, "info", "Archive", "Choose a folder or server first.")
+            return
+        ArchiveDialog(sides, self).exec()
 
     # =============================================================== pairs
     def _fill_pairs_menu(self) -> None:

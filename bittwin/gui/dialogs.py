@@ -19,7 +19,7 @@ from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey, trust_hos
 from ..core.guard import deletion_guard, plan_stats  # noqa: F401 (plan_stats re-exported)
 from ..core.model import DEFAULT_EXCLUDES, CompareMethod, Options
 from . import theme
-from .util import esc, human_size, icon, message, plain_label
+from .util import esc, human_size, human_time, icon, message, plain_label
 from .workers import ConnectWorker
 
 
@@ -887,3 +887,216 @@ class PairsDialog(QDialog):
         if box.exec() == QMessageBox.StandardButton.Yes:
             self.pairs.delete(name)
             self._reload()
+
+
+# ==================================================================== archive
+class ArchiveDialog(QDialog):
+    """Browse .bittwin-archive runs on one side, restore files, prune old runs."""
+
+    def __init__(self, sides: list, parent=None):
+        """sides: [(name, Location)] of the sides that are set."""
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QTreeWidget
+        self.sides = sides
+        self.runs = []
+        self.worker = None
+        self.setWindowTitle("Archive")
+        self.setMinimumSize(720, 480)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Side"))
+        self.side = QComboBox()
+        for name, loc in sides:
+            self.side.addItem(f"{name}:  {loc.label}")
+        self.side.currentIndexChanged.connect(self.reload)
+        top.addWidget(self.side, 1)
+        lay.addLayout(top)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Run / file", "Files", "Size"])
+        self.tree.setColumnWidth(0, 420)
+        self.tree.itemSelectionChanged.connect(self._sel_changed)
+        lay.addWidget(self.tree, 1)
+        self.info = plain_label("")
+        self.info.setObjectName("Muted")
+        self.info.setWordWrap(True)
+        lay.addWidget(self.info)
+        bb = QHBoxLayout()
+        self.restore_btn = QPushButton(icon("document-revert", "edit-undo"), "Restore…")
+        self.restore_btn.setToolTip("Copy the selected file or run back to its original place "
+                                    "with the verified copy.\nA file that is there now is "
+                                    "archived first.")
+        self.restore_btn.clicked.connect(self._restore)
+        self.prune_btn = QPushButton(icon("edit-delete"), "Prune…")
+        self.prune_btn.setToolTip("Permanently delete old archive runs (asks first)")
+        self.prune_btn.clicked.connect(self._prune)
+        bb.addWidget(self.restore_btn)
+        bb.addWidget(self.prune_btn)
+        bb.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        bb.addWidget(close)
+        lay.addLayout(bb)
+        self.reload()
+
+    # ------------------------------------------------------------ workers
+    def _loc(self):
+        return self.sides[self.side.currentIndex()][1]
+
+    def _run(self, fn, done, busy_text):
+        from .workers import TaskWorker
+        self.info.setText(busy_text)
+        for b in (self.restore_btn, self.prune_btn, self.side):
+            b.setEnabled(False)
+        w = TaskWorker(self._loc(), None, lambda fs, _none, wk: fn(fs, wk), self)
+        w.done.connect(done)
+        w.failed.connect(self._failed)
+        w.finished.connect(self._finished)
+        self.worker = w
+        w.start()
+
+    def _finished(self):
+        self.worker = None
+        self.side.setEnabled(True)
+        self.prune_btn.setEnabled(bool(self.runs))
+        self._sel_changed()
+
+    def _failed(self, exc):
+        self.info.setText("")
+        message(self, "critical", "Archive", str(exc))
+
+    def done(self, r):  # QDialog.done: closing while busy cancels safely
+        if self.worker is not None:
+            self.worker.cancel()
+            self.worker.wait(60000)
+        super().done(r)
+
+    # ------------------------------------------------------------ listing
+    def reload(self, *_):
+        from ..core import archive
+        self.tree.clear()
+        self._run(lambda fs, wk: archive.list_runs(fs, wk.cancelled), self._show,
+                  "Reading the archive…")
+
+    def _show(self, runs):
+        from PyQt6.QtWidgets import QTreeWidgetItem
+        self.runs = runs
+        self.tree.clear()
+        for r in reversed(runs):               # newest first
+            when = human_time(r.when) if r.when else r.stamp
+            top = QTreeWidgetItem([when, f"{r.count:,}", human_size(r.size)])
+            top.setData(0, Qt.ItemDataRole.UserRole, (r.stamp, None))
+            for e in r.files:
+                child = QTreeWidgetItem([e.rel, "", human_size(e.size)])  # plain text
+                child.setData(0, Qt.ItemDataRole.UserRole, (r.stamp, e.rel))
+                top.addChild(child)
+            self.tree.addTopLevelItem(top)
+        total = sum(r.size for r in runs)
+        files = sum(r.count for r in runs)
+        self.info.setText(f"{len(runs):,} archive runs, {files:,} files, {human_size(total)}"
+                          if runs else "The archive on this side is empty.")
+
+    def _selected(self):
+        items = self.tree.selectedItems()
+        return items[0].data(0, Qt.ItemDataRole.UserRole) if items else None
+
+    def _sel_changed(self):
+        self.restore_btn.setEnabled(self.worker is None and self._selected() is not None)
+
+    # ------------------------------------------------------------ actions
+    def _restore(self):
+        from ..core import archive
+        sel = self._selected()
+        if not sel:
+            return
+        stamp, rel = sel
+        what = rel if rel else f"all {next(r.count for r in self.runs if r.stamp == stamp):,} " \
+                                f"files of this run"
+        box = QMessageBox(QMessageBox.Icon.Question, "Restore from the archive?",
+                          f"Restore {what} to the original place?\n\nA file that is there now "
+                          "is kept in the archive first. The archived copy stays in the archive.",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        paths = [rel] if rel else None
+        self._run(lambda fs, wk: archive.restore(fs, stamp, paths, wk.cancelled),
+                  self._restored, "Restoring…")
+
+    def _restored(self, res):
+        if res.errors:
+            message(self, "warning", "Restore finished with problems",
+                    "\n".join(f"{p}: {e}" for p, e in res.errors[:20]))
+        else:
+            message(self, "info", "Restored",
+                    f"{len(res.restored):,} file(s) restored and verified (SHA-256).")
+        _later(self.reload)
+
+    def _prune(self):
+        from ..core import archive
+        dlg = PruneDialog(self)
+        if not dlg.exec():
+            return
+        doomed = archive.prune_plan(self.runs, dlg.days(), dlg.keep())
+        if not doomed:
+            message(self, "info", "Nothing to delete", "No archive run matches.")
+            return
+        files = sum(r.count for r in doomed)
+        size = sum(r.size for r in doomed)
+        box = QMessageBox(QMessageBox.Icon.Warning, "Permanently delete archive runs?",
+                          f"This permanently deletes {len(doomed):,} archive run(s) with "
+                          f"{files:,} file(s), freeing {human_size(size)}.\n\nThese old "
+                          "versions cannot be recovered afterwards.",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.button(QMessageBox.StandardButton.Yes).setText(f"Delete {human_size(size)}")
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        stamps = [r.stamp for r in doomed]
+        self._run(lambda fs, wk: archive.delete_runs(fs, stamps, wk.cancelled),
+                  lambda n: _later(self.reload), "Deleting…")
+
+
+def _later(fn):
+    from PyQt6.QtCore import QTimer
+    QTimer.singleShot(0, fn)
+
+
+class PruneDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Prune the archive")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        self.by_age = QRadioButton("Delete runs older than")
+        self.by_count = QRadioButton("Keep only the newest")
+        self.by_age.setChecked(True)
+        self.age = QSpinBox()
+        self.age.setRange(1, 36500)
+        self.age.setValue(90)
+        self.age.setSuffix(" days")
+        self.count = QSpinBox()
+        self.count.setRange(0, 100000)
+        self.count.setValue(10)
+        self.count.setSuffix(" runs")
+        for radio, spin in ((self.by_age, self.age), (self.by_count, self.count)):
+            row = QHBoxLayout()
+            row.addWidget(radio)
+            row.addWidget(spin)
+            row.addStretch()
+            lay.addLayout(row)
+        note = QLabel("You'll see exactly what will be deleted before anything happens.")
+        note.setObjectName("Muted")
+        lay.addWidget(note)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                              QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def days(self):
+        return float(self.age.value()) if self.by_age.isChecked() else None
+
+    def keep(self):
+        return self.count.value() if self.by_count.isChecked() else None
