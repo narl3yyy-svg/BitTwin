@@ -12,8 +12,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 OUT="${1:-dist}"
 VERSION="$(python3 -c 'import bittwin; print(bittwin.__version__)')"
 NAME="bittwin_${VERSION}_all"
-MAINT_NAME="$(git config user.name 2>/dev/null || echo narl3yyy-svg)"
-MAINT_MAIL="$(git config user.email 2>/dev/null || echo noreply@github.com)"
+MAINT_NAME="$(git -c safe.directory="$PWD" config user.name 2>/dev/null || echo narl3yyy-svg)"
+MAINT_MAIL="$(git -c safe.directory="$PWD" config user.email 2>/dev/null || echo noreply@github.com)"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -22,8 +22,10 @@ mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" "$PKG/usr/share/bittwin" \
          "$PKG/usr/share/applications" "$PKG/usr/share/icons/hicolor/scalable/apps" \
          "$PKG/usr/share/doc/bittwin"
 
-# Program files: only what git tracks, no caches.
-git ls-files -z bittwin assets | while IFS= read -r -d '' f; do
+# Program files: only what git tracks, no caches. safe.directory: the
+# checkout may belong to another user (e.g. CI containers running as root);
+# git is only asked for the file list here.
+git -c safe.directory="$PWD" ls-files -z bittwin assets | while IFS= read -r -d '' f; do
     mkdir -p "$PKG/usr/share/bittwin/$(dirname "$f")"
     cp "$f" "$PKG/usr/share/bittwin/$f"
 done
