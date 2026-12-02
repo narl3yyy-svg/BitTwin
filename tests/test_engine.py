@@ -3,6 +3,7 @@
 Run with:  python3 -m unittest discover -s tests -v
 """
 
+import atexit
 import hashlib
 import os
 import shutil
@@ -16,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 _STATE = tempfile.mkdtemp(prefix="bittwin-state-")
+atexit.register(shutil.rmtree, _STATE, True)   # leave nothing behind in /tmp
 os.environ["XDG_STATE_HOME"] = _STATE
 os.environ["XDG_CONFIG_HOME"] = _STATE
 
