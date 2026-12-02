@@ -63,6 +63,7 @@ telemetry. It only does something when you press a button.
 | **Bit-for-bit verify** | The **Verify bit for bit** button hashes both sides and proves they're identical |
 | **Scrub (bit-rot check)** | Re-reads files that haven't changed since they were verified and compares them with the stored SHA-256; repairs a corrupted copy from the good side |
 | **Safety archive** | Replaced and removed files are kept in `.bittwin-archive/<date>/`, not deleted |
+| **Saved pairs** | **Pairs** menu: save both sides with mode, direction, excludes and compare method under a name; load in one click. Never runs on its own |
 | **Conflict detection** | Two-way mode remembers the last sync and flags files changed on *both* sides |
 | **Logs** | Every run writes a log with each copied file's verified SHA-256 |
 | **Native look** | Qt 6, Breeze icons, follows your light/dark theme |
@@ -266,7 +267,7 @@ Open them from the **☰** menu at the top right.
 
 | | |
 |---|---|
-| Settings & saved connections | `~/.config/BitTwin/` |
+| Settings, saved connections & saved pairs | `~/.config/BitTwin/` (pairs in `pairs.json`, private to your account, no passphrases) |
 | Run logs (with SHA-256 of every copied file) | `~/.local/state/BitTwin/logs/` (also available from **☰ → Open logs folder**) |
 | Sync history (with verified SHA-256 per file, used by two-way and Scrub) | `~/.local/state/BitTwin/pairs/` |
 | Archived files | `.bittwin-archive/<date_time>/` inside the synced folder |

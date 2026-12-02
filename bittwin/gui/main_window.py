@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QFra
                              QVBoxLayout, QWidget)
 
 from .. import __version__
-from ..core import session
+from ..core import pairs, session
 from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey
 from ..core.location import Location
 from ..core.log import logs_dir
@@ -45,6 +45,8 @@ class MainWindow(QMainWindow):
         self.info: dict = {}
         self.worker = None
         self._recheck_after_sync = False
+        self._current_pair = None
+        self._offered_pair = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -135,6 +137,14 @@ class MainWindow(QMainWindow):
         lay.addLayout(dseg)
 
         lay.addSpacing(10)
+        self.pairs_btn = QPushButton(icon("bookmarks", "bookmark-new", "folder-favorites"), "Pairs")
+        self.pairs_btn.setObjectName("Ghost")
+        self.pairs_btn.setToolTip("Saved folder pairs: both sides, mode, direction, excludes and "
+                                  "compare method under a name")
+        self.pairs_menu = QMenu(self)
+        self.pairs_menu.aboutToShow.connect(self._fill_pairs_menu)
+        self.pairs_btn.setMenu(self.pairs_menu)
+        lay.addWidget(self.pairs_btn)
         menu_btn = QPushButton(icon("application-menu", "open-menu", "configure"), "")
         menu_btn.setObjectName("Ghost")
         menu_btn.setToolTip("Settings and more")
@@ -262,6 +272,12 @@ class MainWindow(QMainWindow):
         el.addSpacing(8)
         el.addWidget(self.empty_title)
         el.addWidget(self.empty_text)
+        self.last_pair_btn = QPushButton()
+        self.last_pair_btn.setObjectName("Primary")
+        self.last_pair_btn.hide()
+        self.last_pair_btn.clicked.connect(lambda: self.load_pair(self._offered_pair))
+        el.addSpacing(10)
+        el.addWidget(self.last_pair_btn, 0, Qt.AlignmentFlag.AlignHCenter)
         el.addStretch()
         self.stack.addWidget(empty)
 
@@ -451,6 +467,14 @@ class MainWindow(QMainWindow):
             self.empty_text.setText("Pick a folder, drive or SFTP server for each side - or drag a "
                                     "folder onto a card.<br>Then choose a mode and press "
                                     "<b>Compare</b>.")
+        # Offer the last-used saved pair (one click, nothing runs by itself).
+        last = pairs.last()
+        self._offered_pair = last if last and last != self._current_pair else None
+        if self._offered_pair:
+            self.last_pair_btn.setText(f"Open last pair: {self._offered_pair}")
+            self.last_pair_btn.show()
+        else:
+            self.last_pair_btn.hide()
         self._set_status("Ready")
         self._update_state()
 
@@ -815,6 +839,69 @@ class MainWindow(QMainWindow):
         self.model.refresh()
         self.proxy.invalidate()
         self._update_state()
+
+    # =============================================================== pairs
+    def _fill_pairs_menu(self) -> None:
+        m = self.pairs_menu
+        m.clear()
+        save = m.addAction(icon("document-save-as", "bookmark-new"), "Save current as pair…",
+                           self.save_pair)
+        save.setEnabled(self.left_panel.location.is_set and self.right_panel.location.is_set)
+        names = pairs.names()
+        if names:
+            m.addSeparator()
+            for name in names:
+                act = m.addAction(name)   # QAction text is plain text
+                act.triggered.connect(lambda _=False, n=name: self.load_pair(n))
+            m.addSeparator()
+            m.addAction(icon("configure"), "Manage pairs…", self.manage_pairs)
+
+    def save_pair(self) -> None:
+        from PyQt6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Save pair", "Name for this folder pair:",
+                                        text=self._current_pair or "")
+        if not ok or not name.strip():
+            return
+        if name.strip() in pairs.names() and name.strip() != self._current_pair:
+            r = QMessageBox.question(self, "Replace pair?",
+                                     "A pair with this name already exists. Replace it?")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        p = pairs.Pair(name.strip(), self.left_panel.location, self.right_panel.location,
+                       self.opts.mode, self.opts.direction, self.opts.compare,
+                       list(self.opts.excludes))
+        try:
+            pairs.save(p)
+        except (OSError, ValueError) as exc:
+            message(self, "warning", "Could not save the pair", str(exc))
+            return
+        self._current_pair = p.name
+        self._set_status(f"Saved pair: {p.name}")
+
+    def load_pair(self, name: str) -> None:
+        if self.worker is not None or not name:
+            return
+        p = pairs.get(name)
+        if p is None:
+            message(self, "warning", "Pair not found", f"There is no saved pair named {name}.")
+            return
+        self.opts = p.apply_to(self.opts)
+        for panel, loc in ((self.left_panel, p.left), (self.right_panel, p.right)):
+            panel.blockSignals(True)
+            panel.set_location(loc)
+            panel.blockSignals(False)
+        self._current_pair = p.name
+        pairs.set_last(p.name)
+        self._sync_mode_buttons()
+        self._locations_changed()
+        self._set_status(f"Loaded pair: {p.name}")
+
+    def manage_pairs(self) -> None:
+        from .dialogs import PairsDialog
+        PairsDialog(self).exec()
+        if self._current_pair not in pairs.names():
+            self._current_pair = None
+        self._invalidate()
 
     # ============================================================== misc
     def open_settings(self) -> None:

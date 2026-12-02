@@ -800,3 +800,90 @@ class ScrubDialog(QDialog):
     def _repair(self):
         self.repair = True
         self.accept()
+
+
+# ====================================================================== pairs
+class PairsDialog(QDialog):
+    """Rename and delete saved folder pairs."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from ..core import pairs
+        self.pairs = pairs
+        self.setWindowTitle("Saved pairs")
+        self.setMinimumWidth(560)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        self.list = QListWidget()
+        lay.addWidget(self.list)
+        self.detail = plain_label()
+        self.detail.setObjectName("Muted")
+        self.detail.setWordWrap(True)
+        lay.addWidget(self.detail)
+        bb = QHBoxLayout()
+        self.rename_btn = QPushButton(icon("edit-rename"), "Rename…")
+        self.delete_btn = QPushButton(icon("edit-delete"), "Delete")
+        self.rename_btn.clicked.connect(self._rename)
+        self.delete_btn.clicked.connect(self._delete)
+        bb.addWidget(self.rename_btn)
+        bb.addWidget(self.delete_btn)
+        bb.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        bb.addWidget(close)
+        lay.addLayout(bb)
+        self.list.currentRowChanged.connect(self._show)
+        self._reload()
+
+    def _reload(self, select: str = "") -> None:
+        self.list.clear()
+        for p in self.pairs.load_all():
+            it = QListWidgetItem(p.name)        # plain text
+            it.setData(Qt.ItemDataRole.UserRole, p.name)
+            self.list.addItem(it)
+            if p.name == select:
+                self.list.setCurrentItem(it)
+        if self.list.currentRow() < 0 and self.list.count():
+            self.list.setCurrentRow(0)
+        self._show()
+
+    def _name(self) -> str:
+        it = self.list.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it else ""
+
+    def _show(self, *_):
+        p = self.pairs.get(self._name()) if self._name() else None
+        self.rename_btn.setEnabled(p is not None)
+        self.delete_btn.setEnabled(p is not None)
+        if p is None:
+            self.detail.setText("No saved pairs yet. Use Pairs → Save current as pair….")
+            return
+        arrow = "⇄" if p.mode.value == "two_way" else ("→" if p.direction.value == "ltr" else "←")
+        self.detail.setText(f"{p.left.label}  {arrow}  {p.right.label}\n"
+                            f"{p.mode.value.replace('_', '-')}, compare by "
+                            f"{'content' if p.compare.value == 'content' else 'size + date'}, "
+                            f"{len(p.excludes)} exclude patterns")
+
+    def _rename(self):
+        from PyQt6.QtWidgets import QInputDialog
+        old = self._name()
+        new, ok = QInputDialog.getText(self, "Rename pair", "New name:", text=old)
+        if not ok or not new.strip() or new.strip() == old:
+            return
+        try:
+            self.pairs.rename(old, new)
+        except (ValueError, KeyError, OSError) as exc:
+            message(self, "warning", "Could not rename", str(exc))
+            return
+        self._reload(new.strip())
+
+    def _delete(self):
+        name = self._name()
+        box = QMessageBox(QMessageBox.Icon.Question, "Delete pair?",
+                          f"Delete the saved pair \"{name}\"?\n\nOnly the saved settings are "
+                          "removed - no files are touched.",
+                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self.pairs.delete(name)
+            self._reload()
