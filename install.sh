@@ -97,6 +97,7 @@ fi
 ok "Dependencies found"
 
 # ---------------------------------------------------------------- self-test
+echo "  Running self-tests (about a minute)…"
 if out=$(python3 -m unittest discover -s tests 2>&1); then
     ok "Self-tests passed ($(printf '%s\n' "$out" | grep -E '^Ran ' | sed 's/^Ran //'))"
 else
