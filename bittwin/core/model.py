@@ -76,7 +76,9 @@ class FSCaps:
     fstype: str = ""
 
 
-@dataclass
+# slots=True: one Entry per file and side, one PlanItem per path - for big
+# trees this roughly halves their memory and makes attribute access faster.
+@dataclass(slots=True)
 class Entry:
     """One file or directory found while scanning a side."""
 
@@ -89,7 +91,7 @@ class Entry:
     digest: Optional[str] = None  # filled in by content comparison
 
 
-@dataclass
+@dataclass(slots=True)
 class PlanItem:
     rel: str
     left: Optional[Entry]

@@ -27,7 +27,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
-from .fs_local import CHUNK
+from .fs_local import CHUNK, read_buffer
 from .log import RunLog
 from .model import (ARCHIVE_DIR, Action, Cancelled, Direction, Entry, LinkUnsupported,
                     Options, PlanItem, Summary, SyncError, SyncMode, UnsafePath,
@@ -528,17 +528,27 @@ class Executor:
             written = 0
             try:
                 short_eof = getattr(sfs, "short_read_is_eof", False)
+                # Local to local: read into one reused buffer (the file object
+                # writes it out synchronously before the next read).
+                reuse = sfs.kind == "local" and dfs.kind == "local"
+                rbuf = read_buffer() if reuse else None
+                rview = memoryview(rbuf) if reuse else None
                 with sfs.open_read(src_rel, entry.size) as inp:
                     while True:
                         self._check_cancel()
-                        buf = inp.read(CHUNK)
-                        if not buf:
+                        if reuse:
+                            n = inp.readinto(rbuf)
+                            buf = rview[:n]
+                        else:
+                            buf = inp.read(CHUNK)
+                            n = len(buf)
+                        if not n:
                             break
                         h.update(buf)
                         _write_all(out, buf)
-                        written += len(buf)
-                        self._tick(len(buf))
-                        if short_eof and len(buf) < CHUNK:
+                        written += n
+                        self._tick(n)
+                        if short_eof and n < CHUNK:
                             break
             finally:
                 # 2. flush + fsync to the device

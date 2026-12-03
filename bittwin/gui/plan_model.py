@@ -62,7 +62,46 @@ class PlanModel(QAbstractTableModel):
     def set_items(self, items: list[PlanItem]) -> None:
         self.beginResetModel()
         self.items = items
+        self._apply_sort()
         self.endResetModel()
+
+    # Sorting happens here, once, with a Python key function. Letting the
+    # proxy sort calls data() for every comparison (about a million Python
+    # calls for 50,000 rows), which took seconds.
+    _sort_col = C_LNAME
+    _sort_desc = False
+
+    def _sort_key(self, col: int):
+        if col in (C_LSIZE, C_RSIZE):
+            left = col == C_LSIZE
+            return lambda it: -1 if (it.left if left else it.right) is None \
+                else (it.left if left else it.right).size
+        if col in (C_LTIME, C_RTIME):
+            left = col == C_LTIME
+            return lambda it: 0.0 if (it.left if left else it.right) is None \
+                else (it.left if left else it.right).mtime
+        if col == C_ACTION:
+            return self._action_text
+        return lambda it: it.rel.lower()
+
+    def _apply_sort(self) -> None:
+        self.items.sort(key=self._sort_key(self._sort_col), reverse=self._sort_desc)
+
+    def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
+        if column < 0:
+            return
+        self._sort_col = column
+        self._sort_desc = order == Qt.SortOrder.DescendingOrder
+        self.layoutAboutToBeChanged.emit()
+        before = list(self.items)
+        self._apply_sort()
+        # keep selections and other persistent indexes on the same items
+        pos = {id(it): r for r, it in enumerate(self.items)}
+        old = self.persistentIndexList()
+        new = [self.index(pos[id(before[i.row()])], i.column()) if i.isValid() else i
+               for i in old]
+        self.changePersistentIndexList(old, new)
+        self.layoutChanged.emit()
 
     def refresh(self) -> None:
         if self.items:
@@ -188,6 +227,10 @@ class PlanFilter(QSortFilterProxyModel):
         self.mode = self.CHANGES
         self.text = ""
         self.setSortRole(Qt.ItemDataRole.UserRole)
+
+    def sort(self, column: int, order=Qt.SortOrder.AscendingOrder) -> None:
+        """Sort in the source model (fast); this proxy only filters."""
+        self.sourceModel().sort(column, order)
 
     def set_mode(self, mode: int) -> None:
         self.mode = mode

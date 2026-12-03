@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import functools
 import hashlib
 import os
+import re
 import stat
+import threading
 from typing import BinaryIO, Callable, Optional
 
 from .model import Cancelled, Entry, FSCaps, LinkUnsupported, TEMP_SUFFIX, UnsafePath
@@ -17,11 +20,20 @@ ProgressCB = Optional[Callable[[int], None]]
 CancelCB = Optional[Callable[[], bool]]
 
 
+@functools.lru_cache(maxsize=32)
+def _exclude_regex(patterns: tuple):
+    """All exclude patterns as one compiled regex, with exactly fnmatchcase's
+    rules (case-sensitive, anchored at both ends)."""
+    if not patterns:
+        return None
+    return re.compile("|".join(fnmatch.translate(p) for p in patterns))
+
+
 def is_excluded(rel: str, name: str, patterns: list[str]) -> bool:
-    for pat in patterns:
-        if fnmatch.fnmatchcase(name, pat) or fnmatch.fnmatchcase(rel, pat):
-            return True
-    return False
+    rx = _exclude_regex(tuple(patterns))
+    if rx is None:
+        return False
+    return rx.match(name) is not None or rx.match(rel) is not None
 
 
 def is_safe_name(name: str) -> bool:
@@ -53,6 +65,19 @@ def join_rel(parent: str, name: str) -> str:
 def temp_name_for(rel: str) -> str:
     head, _, tail = rel.rpartition("/")
     return join_rel(head, f".{tail}{TEMP_SUFFIX}")
+
+
+_TLS = threading.local()
+
+
+def read_buffer() -> bytearray:
+    """A reusable CHUNK-sized read buffer for this thread. read(CHUNK)
+    allocates a fresh 1 MiB object for every chunk (and every small file);
+    readinto() into one buffer per thread avoids that churn."""
+    buf = getattr(_TLS, "buf", None)
+    if buf is None:
+        buf = _TLS.buf = bytearray(CHUNK)
+    return buf
 
 
 def drop_cache(fd: int) -> None:
@@ -197,16 +222,18 @@ class LocalFS:
         with self._open_nofollow(rel) as f:
             if uncached:
                 drop_cache(f.fileno())
+            buf = read_buffer()
+            view = memoryview(buf)
             while True:
                 if cancel and cancel():
                     raise Cancelled()
-                buf = f.read(CHUNK)
-                if not buf:
+                n = f.readinto(buf)
+                if not n:
                     break
-                h.update(buf)
-                total += len(buf)
+                h.update(view[:n])
+                total += n
                 if progress:
-                    progress(len(buf))
+                    progress(n)
             if uncached:
                 drop_cache(f.fileno())
         return h.hexdigest(), total

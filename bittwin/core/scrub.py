@@ -23,7 +23,7 @@ UNKNOWN = "unknown"      # no stored hash for this file
 ERROR = "error"          # could not be read
 
 
-@dataclass
+@dataclass(slots=True)
 class ScrubItem:
     rel: str
     left: str

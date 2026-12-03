@@ -81,6 +81,8 @@ class Planner:
         for rel, l, r, collision in self._pairs(left, right):
             if self.cancel and self.cancel():
                 raise Cancelled()
+            if l is not None and r is not None and l.rel == r.rel:
+                r.rel = l.rel = rel   # one string per path instead of three
             if collision:
                 items.append(PlanItem(rel, l, r, Status.NAME_COLLISION, Action.SKIP,
                                       note=collision, blocked=self._all_writes()))
