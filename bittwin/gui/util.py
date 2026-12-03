@@ -52,7 +52,59 @@ def message(parent, kind: str, title: str, text: str) -> None:
     box = QMessageBox(icons.get(kind, QMessageBox.Icon.Information), title, str(text),
                       QMessageBox.StandardButton.Ok, parent)
     box.setTextFormat(Qt.TextFormat.PlainText)
-    box.exec()
+    exec_dialog(box)
+
+
+def exec_dialog(dlg) -> int:
+    """Run a modal dialog or message box and free it afterwards.
+
+    A dialog created with a parent otherwise stays alive (with everything it
+    references) as a child of that window until the window is closed. The
+    deletion is deferred until control returns to the event loop, so the
+    caller can still read the dialog's fields after this returns."""
+    try:
+        return dlg.exec()
+    finally:
+        dlg.deleteLater()
+
+
+# Worker threads whose owner went away while they were still running. They
+# are kept here (not deleted mid-run, which would crash) until they finish.
+_ORPHANS: set = set()
+
+
+def dispose_finished(worker) -> None:
+    """Free a worker from its own finished() handler. finished() is emitted
+    just before the thread ends, so wait for that (immediate) first."""
+    if worker is None:
+        return
+    try:
+        worker.wait()
+        worker.deleteLater()
+    except RuntimeError:   # already deleted
+        pass
+
+
+def release_thread(worker) -> None:
+    """Free a QThread worker when it has finished. If it is still running,
+    detach it from its parent first so deleting the parent can't destroy a
+    running thread; it frees itself when it finishes."""
+    if worker is None:
+        return
+    try:
+        running = worker.isRunning()
+    except RuntimeError:   # already deleted
+        return
+    if running:
+        worker.setParent(None)
+        _ORPHANS.add(worker)
+
+        def _gone(w=worker):
+            _ORPHANS.discard(w)
+            w.deleteLater()
+        worker.finished.connect(_gone)
+    else:
+        worker.deleteLater()
 
 
 def human_size(n: float) -> str:

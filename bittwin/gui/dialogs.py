@@ -19,7 +19,8 @@ from ..core.fs_sftp import HostKeyChanged, SFTPConfig, UnknownHostKey, trust_hos
 from ..core.guard import deletion_guard, plan_stats  # noqa: F401 (plan_stats re-exported)
 from ..core.model import DEFAULT_EXCLUDES, CompareMethod, Options
 from . import theme
-from .util import esc, human_size, human_time, icon, message, plain_label
+from .util import (dispose_finished, esc, exec_dialog, human_size, human_time, icon, message, plain_label,
+                   release_thread)
 from .workers import ConnectWorker
 
 
@@ -37,7 +38,7 @@ def ask_trust_host(parent, exc: UnknownHostKey) -> bool:
     box.button(QMessageBox.StandardButton.Yes).setText("Trust and connect")
     box.button(QMessageBox.StandardButton.No).setText("Cancel")
     box.setDefaultButton(QMessageBox.StandardButton.No)
-    if box.exec() == QMessageBox.StandardButton.Yes:
+    if exec_dialog(box) == QMessageBox.StandardButton.Yes:
         trust_host_key(exc.hostname, exc.key)
         return True
     return False
@@ -280,12 +281,21 @@ class SFTPDialog(QDialog):
         self._then = then
         self._busy(True)
         self._set_msg("Connecting…")
-        self._worker = ConnectWorker(self.config(), self)
-        self._worker.done.connect(self._connected)
-        self._worker.failed.connect(self._connect_failed)
-        self._worker.start()
+        self._worker = w = ConnectWorker(self.config(), self)
+        w.done.connect(self._connected)
+        w.failed.connect(self._connect_failed)
+        w.finished.connect(lambda w=w: self._connect_finished(w))
+        w.start()
+
+    def _connect_finished(self, w):
+        if self._worker is w:
+            self._worker = None
+        dispose_finished(w)
 
     def _connected(self, fs):
+        if not self.isVisible():   # dialog already closed: never keep it open
+            fs.close()
+            return
         self._busy(False)
         self._fs = fs
         self.remote.setText(fs.root)
@@ -329,7 +339,7 @@ class SFTPDialog(QDialog):
             self._connect(self._browse_remote)
             return
         dlg = RemoteFolderDialog(self._fs, self.remote.text() or self._fs.root, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
+        if exec_dialog(dlg) == QDialog.DialogCode.Accepted:
             self.remote.setText(dlg.path)
 
     def _close_fs(self):
@@ -338,8 +348,20 @@ class SFTPDialog(QDialog):
             self._fs = None
 
     def done(self, r):
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.wait(16000)
+        w = self._worker
+        if w is not None and w.isRunning():
+            w.wait(16000)
+            if w.isRunning():
+                # Still connecting: don't let a late connection stay open, and
+                # don't destroy the running thread together with this dialog.
+                for sig in (w.done, w.failed):
+                    try:
+                        sig.disconnect()
+                    except TypeError:
+                        pass
+                w.done.connect(lambda fs: fs.close())
+                release_thread(w)
+            self._worker = None
         self._close_fs()
         super().done(r)
 
@@ -666,7 +688,7 @@ class ConfirmDialog(QDialog):
             box.setTextFormat(Qt.TextFormat.PlainText)
             box.button(QMessageBox.StandardButton.Yes).setText(f"Remove {n:,} files")
             box.setDefaultButton(QMessageBox.StandardButton.No)
-            if box.exec() != QMessageBox.StandardButton.Yes:
+            if exec_dialog(box) != QMessageBox.StandardButton.Yes:
                 return
         self.accept()
 
@@ -905,7 +927,7 @@ class PairsDialog(QDialog):
                           "removed - no files are touched.",
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        if box.exec() == QMessageBox.StandardButton.Yes:
+        if exec_dialog(box) == QMessageBox.StandardButton.Yes:
             self.pairs.delete(name)
             self._reload()
 
@@ -977,7 +999,8 @@ class ArchiveDialog(QDialog):
         w.start()
 
     def _finished(self):
-        self.worker = None
+        w, self.worker = self.worker, None
+        dispose_finished(w)
         self.side.setEnabled(True)
         self.prune_btn.setEnabled(bool(self.runs))
         self._sel_changed()
@@ -990,6 +1013,8 @@ class ArchiveDialog(QDialog):
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait(60000)
+            release_thread(self.worker)   # detached if it is still finishing
+            self.worker = None
         super().done(r)
 
     # ------------------------------------------------------------ listing
@@ -1038,7 +1063,7 @@ class ArchiveDialog(QDialog):
                           "is kept in the archive first. The archived copy stays in the archive.",
                           QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self)
         box.setTextFormat(Qt.TextFormat.PlainText)
-        if box.exec() != QMessageBox.StandardButton.Yes:
+        if exec_dialog(box) != QMessageBox.StandardButton.Yes:
             return
         paths = [rel] if rel else None
         self._run(lambda fs, wk: archive.restore(fs, stamp, paths, wk.cancelled),
@@ -1056,7 +1081,7 @@ class ArchiveDialog(QDialog):
     def _prune(self):
         from ..core import archive
         dlg = PruneDialog(self)
-        if not dlg.exec():
+        if not exec_dialog(dlg):
             return
         doomed = archive.prune_plan(self.runs, dlg.days(), dlg.keep())
         if not doomed:
@@ -1072,7 +1097,7 @@ class ArchiveDialog(QDialog):
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.button(QMessageBox.StandardButton.Yes).setText(f"Delete {human_size(size)}")
         box.setDefaultButton(QMessageBox.StandardButton.No)
-        if box.exec() != QMessageBox.StandardButton.Yes:
+        if exec_dialog(box) != QMessageBox.StandardButton.Yes:
             return
         stamps = [r.stamp for r in doomed]
         self._run(lambda fs, wk: archive.delete_runs(fs, stamps, wk.cancelled),

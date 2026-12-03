@@ -26,7 +26,8 @@ from .dialogs import (ConfirmDialog, ResultDialog, ScrubDialog, SettingsDialog, 
 from .location_panel import LocationPanel
 from .plan_model import (ATTENTION, C_ACTION, C_LNAME, C_LSIZE, C_LTIME, C_RNAME, C_RSIZE,
                          C_RTIME, PlanFilter, PlanModel)
-from .util import app_icon, human_duration, human_size, icon, message, plain_label
+from .util import (app_icon, dispose_finished, exec_dialog, human_duration, human_size, icon, message,
+                   plain_label)
 from .workers import CompareWorker, SyncWorker, TaskWorker
 
 MODE_NAMES = {SyncMode.MIRROR: "Mirror", SyncMode.UPDATE: "Update", SyncMode.TWO_WAY: "Two-way"}
@@ -48,6 +49,11 @@ class MainWindow(QMainWindow):
         self._recheck_after_sync = False
         self._current_pair = None
         self._offered_pair = None
+        self._content_run = False
+        self._pending_repair = None
+        # One timer for the whole session (one per sync used to pile up).
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.timeout.connect(lambda: self.model.refresh())
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -498,7 +504,7 @@ class MainWindow(QMainWindow):
         dlg = SFTPDialog(self, self._saved_sftp(), cur)
         if message:
             dlg._set_msg(message, "warn")
-        if dlg.exec() and dlg.result_cfg is not None:
+        if exec_dialog(dlg) and dlg.result_cfg is not None:
             if dlg.remember.isChecked():
                 self._remember_sftp(dlg.result_cfg)
             panel.set_location(Location("sftp", sftp=dlg.result_cfg))
@@ -629,7 +635,8 @@ class MainWindow(QMainWindow):
             self.compare(self._content_run)
 
     def _worker_finished(self) -> None:
-        self.worker = None
+        w, self.worker = self.worker, None
+        dispose_finished(w)   # finished workers (and the plans they hold) are freed
         self.progress.hide()
         self.progress.setRange(0, 1000)
         self.speed.setText("")
@@ -646,7 +653,7 @@ class MainWindow(QMainWindow):
             return
         dlg = ConfirmDialog(self.items, self.opts, self.info, self.left_panel.location.label,
                             self.right_panel.location.label, MODE_NAMES[self.opts.mode], self)
-        if not dlg.exec():
+        if not exec_dialog(dlg):
             return
         opts = Options(**{**self.opts.__dict__, "excludes": list(self.opts.excludes)})
         w = SyncWorker(self.left_panel.location, self.right_panel.location, opts, self.items, self)
@@ -660,8 +667,6 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self.progress.show()
         self._update_state()
-        self._refresh_timer = QTimer(self)
-        self._refresh_timer.timeout.connect(self.model.refresh)
         self._refresh_timer.start(500)
         w.start()
 
@@ -675,11 +680,10 @@ class MainWindow(QMainWindow):
                            f"{human_duration(remaining)} left")
 
     def _sync_done(self, summary) -> None:
-        if hasattr(self, "_refresh_timer"):
-            self._refresh_timer.stop()
+        self._refresh_timer.stop()
         self.model.refresh()
         self._update_filter_counts()
-        ResultDialog(summary, self).exec()
+        exec_dialog(ResultDialog(summary, self))
         # Re-compare so the list reflects reality and proves the result.
         self._recheck_after_sync = True
         QTimer.singleShot(0, lambda: self.compare(False))
@@ -723,7 +727,7 @@ class MainWindow(QMainWindow):
                          f"{report.unknown:,} without a stored hash")
         dlg = ScrubDialog(report, self.left_panel.location.label,
                           self.right_panel.location.label, self)
-        dlg.exec()
+        exec_dialog(dlg)
         if dlg.repair:
             self._pending_repair = report
             QTimer.singleShot(0, self._start_repair)
@@ -823,7 +827,7 @@ class MainWindow(QMainWindow):
         if not sides:
             message(self, "info", "Archive", "Choose a folder or server first.")
             return
-        ArchiveDialog(sides, self).exec()
+        exec_dialog(ArchiveDialog(sides, self))
 
     # =============================================================== pairs
     def _fill_pairs_menu(self) -> None:
@@ -883,7 +887,7 @@ class MainWindow(QMainWindow):
 
     def manage_pairs(self) -> None:
         from .dialogs import PairsDialog
-        PairsDialog(self).exec()
+        exec_dialog(PairsDialog(self))
         if self._current_pair not in pairs.names():
             self._current_pair = None
         self._invalidate()
@@ -891,7 +895,7 @@ class MainWindow(QMainWindow):
     # ============================================================== misc
     def open_settings(self) -> None:
         dlg = SettingsDialog(self.opts, self.theme_choice, self)
-        if dlg.exec():
+        if exec_dialog(dlg):
             self.theme_choice = dlg.apply_to(self.opts)
             theme.apply(QApplication.instance(), self.theme_choice)
             self.flow_label.setStyleSheet(
