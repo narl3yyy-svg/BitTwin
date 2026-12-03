@@ -104,6 +104,28 @@ class GuiLeakTests(unittest.TestCase):
         self.pump()
         self.assertNotIn(w, _ORPHANS)
 
+    def test_close_waits_for_a_worker_instead_of_aborting(self):
+        mw, win = self.window()
+
+        class Stuck:
+            cancelled = False
+
+            def cancel(self):
+                self.cancelled = True
+
+            def wait(self, ms):
+                return False          # still finishing its current file
+
+        win.worker = Stuck()
+        from PyQt6.QtGui import QCloseEvent
+        e = QCloseEvent()
+        with mock.patch.object(mw.QMessageBox, "question",
+                               return_value=QMessageBox.StandardButton.Yes):
+            win.closeEvent(e)
+        self.assertFalse(e.isAccepted())
+        self.assertTrue(win.worker.cancelled)
+        win.worker = None
+
     def test_late_sftp_connection_is_closed(self):
         """Regression: a connection finishing after the SFTP dialog closed was
         kept open for the rest of the session."""

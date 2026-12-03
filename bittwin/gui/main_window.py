@@ -924,6 +924,12 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.worker.cancel()
-            self.worker.wait(60000)
+            if not self.worker.wait(60000):
+                # Quitting with a thread still running would abort the program
+                # mid-file. Stay open; the user can close again once it stops.
+                self._set_status("Still stopping safely (waiting for the server or drive)… "
+                                 "close again in a moment")
+                e.ignore()
+                return
         self._save_options()
         super().closeEvent(e)

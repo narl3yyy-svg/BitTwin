@@ -36,4 +36,6 @@ def main() -> int:
     if len(args) >= 2 and os.path.isdir(args[1]):
         win.right_panel.set_local(args[1])
     win.show()
+    from .util import wait_for_orphans
+    app.aboutToQuit.connect(wait_for_orphans)
     return app.exec()

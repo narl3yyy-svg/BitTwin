@@ -85,6 +85,18 @@ def dispose_finished(worker) -> None:
         pass
 
 
+def wait_for_orphans(timeout_ms: int = 60000) -> None:
+    """At quit: let detached workers (already cancelled) finish their
+    current file, so no thread is destroyed while it runs."""
+    for w in list(_ORPHANS):
+        try:
+            if hasattr(w, "cancel"):
+                w.cancel()
+            w.wait(timeout_ms)
+        except RuntimeError:
+            pass
+
+
 def release_thread(worker) -> None:
     """Free a QThread worker when it has finished. If it is still running,
     detach it from its parent first so deleting the parent can't destroy a
